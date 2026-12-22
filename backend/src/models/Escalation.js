@@ -1,0 +1,25 @@
+import mongoose from 'mongoose';
+
+const { Schema, Types } = mongoose;
+
+const notifiedSchema = new Schema(
+  {
+    role: { type: String, default: '' },
+    phone: { type: String, default: '' },
+    smsSid: { type: String, default: '' },
+    status: { type: String, default: '' },
+    ts: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+const escalationSchema = new Schema({
+  callId: { type: Types.ObjectId, ref: 'Call', required: true },
+  reason: { type: String, required: true },
+  severity: { type: String, default: 'urgent' },
+  notifiedTo: { type: [notifiedSchema], default: [] },
+  createdAt: { type: Date, default: Date.now },
+});
+
+export const Escalation =
+  mongoose.models.Escalation || mongoose.model('Escalation', escalationSchema);
