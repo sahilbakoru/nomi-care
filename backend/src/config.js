@@ -35,7 +35,48 @@ export const config = {
   safety: {
     allowOffHours: opt('ALLOW_OFF_HOURS', 'false') === 'true',
   },
+  app: {
+    // Shared secret used to sign nurse magic links (HMAC-SHA256).
+    secret: opt('APP_SECRET', 'nomi-dev-secret-change-me'),
+  },
+  notify: {
+    nurseEmail: opt('NURSE_EMAIL', 'nurse@clinic.local'),
+    resendApiKey: opt('RESEND_API_KEY'),
+    emailFrom: opt('EMAIL_FROM', 'Nomi Care <alerts@nomi-care.local>'),
+    slackWebhookUrl: opt('SLACK_WEBHOOK_URL'),
+    onCallDoctorPhone: opt('ON_CALL_DOCTOR_PHONE'),
+  },
+  calcom: {
+    apiKey: opt('CALCOM_API_KEY'),
+    eventTypeReschedule: opt('CALCOM_EVENT_TYPE_RESCHEDULE', 'reschedule'),
+    eventTypeNurse: opt('CALCOM_EVENT_TYPE_NURSE', 'nurse-followup'),
+    timezone: opt('CALCOM_TIMEZONE', 'Asia/Kolkata'),
+  },
 };
+
+// Channel capability flags — when false the matching service logs a MOCK line
+// instead of calling the provider, so the whole flow works with zero API keys.
+config.emailEnabled = Boolean(config.notify.resendApiKey);
+config.slackEnabled = Boolean(config.notify.slackWebhookUrl);
+config.calcomEnabled = Boolean(config.calcom.apiKey);
+
+// A Twilio number is only usable when it looks like a real E.164 number.
+// Placeholders such as "+1..." in .env must NOT switch the app into real-call mode.
+const E164 = /^\+[1-9]\d{6,14}$/;
+const ACCOUNT_SID = /^AC[0-9a-fA-F]{32}$/;
+
+export function isTwilioConfigured() {
+  const t = config.twilio;
+  return (
+    ACCOUNT_SID.test(t.accountSid || '') &&
+    (t.authToken || '').length >= 20 &&
+    E164.test(t.phoneNumber || '')
+  );
+}
+
+export function isDeepSeekConfigured() {
+  return Boolean(config.deepseek.apiKey && config.deepseek.apiKey.length > 10);
+}
 
 export function logConfigSummary() {
   const s = (v) => (v ? 'set' : 'not set');
@@ -51,4 +92,19 @@ export function logConfigSummary() {
   console.log('[config] TWILIO_PHONE_NUMBER =', s(config.twilio.phoneNumber), '(M2+)');
   console.log('[config] TWILIO_TRIAL_MODE =', config.twilio.trialMode);
   console.log('[config] VERIFIED_NUMBERS =', config.twilio.verifiedNumbers.length, 'entries');
+  console.log(
+    '[config] twilioConfigured =',
+    isTwilioConfigured(),
+    isTwilioConfigured() ? '(real calls enabled)' : '(simulator / mock SMS mode)'
+  );
+  console.log(
+    '[config] channels: email =',
+    config.emailEnabled ? 'resend' : 'mock',
+    '| slack =',
+    config.slackEnabled ? 'webhook' : 'mock',
+    '| calcom =',
+    config.calcomEnabled ? 'api' : 'mock',
+    '| nurse =',
+    config.notify.nurseEmail
+  );
 }

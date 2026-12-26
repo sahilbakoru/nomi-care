@@ -9,6 +9,9 @@ const batchSchema = new Schema({
     enum: ['idle', 'running', 'paused', 'done', 'stopped'],
     default: 'idle',
   },
+  // 'simulate' = chat-simulator driven batch (no Twilio needed)
+  // 'real'     = real phone calls through Twilio + ConversationRelay
+  mode: { type: String, enum: ['simulate', 'real'], default: 'simulate' },
   total: { type: Number, default: 0 },
   completed: { type: Number, default: 0 },
   escalated: { type: Number, default: 0 },

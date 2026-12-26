@@ -1,0 +1,2446 @@
+// Nomi Care — clinical dashboard front-end (vanilla JS, ES modules, no build step)
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  health: null,
+  scenarios: [],
+  tab: 'simulator',
+  search: '',
+  // simulator
+  callId: null,
+  scenarioKey: 'post_surgery',
+  status: null,
+  outcome: '',
+  nurseStatus: 'none',
+  transcript: [],
+  answers: {}, // key -> { raw, normalized, confidence }
+  redFlags: [],
+  tools: [],
+  escalation: null,
+  notifications: [],
+  booking: null,
+  followUpBooking: null,
+  actionUrl: '',
+  summary: '',
+  done: false,
+  sending: false,
+  callStream: null,
+  callStartedAt: null,
+  timerId: null,
+  // voice mode + latency telemetry
+  voiceMode: false,
+  voiceReady: false, // speechSynthesis available
+  sttReady: false, // SpeechRecognition available
+  speaking: false,
+  listening: false,
+  recognition: null,
+  speakSeq: 0,
+  lastNomiReply: '',
+  lastLatencies: [],
+  twilioConfigured: false,
+  // batch
+  batchId: null,
+  batch: null,
+  batchStream: null,
+  // history
+  history: [],
+  historyFilter: 'all',
+  historyLoaded: false,
+};
+
+const ANSWER_LABELS = {
+  fever: 'Fever',
+  pain: 'Pain',
+  swelling: 'Swelling',
+  fasted: 'Ate / drank today',
+  meds: 'Took pills today',
+  steady: 'Steady on feet',
+};
+
+const SIM_DEFAULTS = {
+  post_surgery: { name: 'Rakesh Kumar', caregiver: '+919800000002', reason: 'hernia surgery yesterday' },
+  clinic_prep: { name: 'Anita Rao', caregiver: '', reason: 'blood test tomorrow 9am' },
+  caregiver_checkin: { name: 'Mr. Sharma', caregiver: '+919800000006', reason: 'lives alone daily check' },
+};
+
+// Quick-start demo cards (fill the form + start a call).
+const PRESETS = {
+  rakesh: {
+    scenarioKey: 'post_surgery',
+    name: 'Rakesh Kumar',
+    caregiver: '+919800000002',
+    reason: 'hernia surgery yesterday',
+  },
+  meera: {
+    scenarioKey: 'post_surgery',
+    name: 'Meera Nair',
+    caregiver: '',
+    reason: 'knee replacement 2 days ago',
+  },
+  anita: {
+    scenarioKey: 'clinic_prep',
+    name: 'Anita Rao',
+    caregiver: '',
+    reason: 'blood test tomorrow 9am',
+  },
+  sharma: {
+    scenarioKey: 'caregiver_checkin',
+    name: 'Mr. Sharma',
+    caregiver: '+919800000006',
+    reason: 'lives alone daily check',
+  },
+};
+
+const NURSE_PILL = {
+  none: 'pill-muted',
+  escalated: 'pill-danger',
+  in_review: 'pill-warn',
+  resolved: 'pill-ok',
+  follow_up_scheduled: 'pill-info',
+};
+
+const STATUS_PILL = {
+  queued: 'pill-muted',
+  ringing: 'pill-info',
+  in_progress: 'pill-info',
+  calling: 'pill-info',
+  completed: 'pill-ok',
+  escalated: 'pill-danger',
+  failed: 'pill-danger',
+  no_answer: 'pill-warn',
+  skipped_no_consent: 'pill-warn',
+  skipped_unverified: 'pill-warn',
+  idle: 'pill-muted',
+  running: 'pill-info',
+  paused: 'pill-warn',
+  done: 'pill-ok',
+  stopped: 'pill-muted',
+};
+
+const CHANNEL_ICON = { sms: '💬', email: '✉️', slack: '#', booking: '🗓️' };
+
+const TOOL_ICON = {
+  record_answer: '✎',
+  evaluate_red_flags: '⚑',
+  request_human_escalation: '🚨',
+  end_call: '⏹',
+  get_reschedule_slots: '🗓️',
+  book_reschedule: '✓',
+  schedule_callback: '☎',
+};
+
+// ------------------------------ helpers ------------------------------
+const esc = (value) =>
+  String(value ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])
+  );
+
+const prettyStatus = (s) => String(s || '').replace(/_/g, ' ');
+
+const timeOf = (ts) =>
+  new Date(ts || Date.now()).toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+const dateTimeOf = (ts) => {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+};
+
+const initialsOf = (name = '') => {
+  const parts = String(name || '')
+    .replace(/[^A-Za-z\s.]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((p) => !/^(mr|mrs|ms|dr)\.?$/i.test(p));
+  const letters = parts
+    .slice(0, 2)
+    .map((p) => p[0].toUpperCase())
+    .join('');
+  return letters || '?';
+};
+
+const maskPhone = (phone = '') => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length >= 8) return `+${digits.slice(0, 2)} ${digits.slice(2, 4)}****${digits.slice(-2)}`;
+  return `****${digits.slice(-2)}`;
+};
+
+function debounce(fn, ms = 220) {
+  let t = null;
+  return (...args) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), ms);
+  };
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
+  return data;
+}
+
+// Bottom-right toast stack (auto-dismiss, max 4 visible).
+function toast(message, type = 'info') {
+  const stack = $('toastStack');
+  const text = String(message ?? '').trim();
+  if (!stack || !text) return;
+  const icons = { ok: '✓', danger: '!', warn: '⚠', info: 'i' };
+  const el = document.createElement('div');
+  el.className = `toast-item toast-${type}`;
+  el.innerHTML = `<span class="ti-icon">${esc(icons[type] || 'i')}</span><span>${esc(text)}</span>`;
+  stack.appendChild(el);
+  while (stack.children.length > 4) stack.firstElementChild.remove();
+  setTimeout(() => {
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 240);
+  }, 3800);
+}
+
+const twilioConnected = () => Boolean(state.health?.twilioConfigured || state.twilioConfigured);
+const scenarioByKey = (key) => state.scenarios.find((s) => s.key === key) || null;
+const scenarioLabel = (key) => scenarioByKey(key)?.title || key;
+
+function answerTone(key, value) {
+  if (!value || value === 'unknown') return 'pill-muted';
+  const good = {
+    fever: ['no'],
+    pain: ['no'],
+    swelling: ['no'],
+    fasted: ['no'],
+    meds: ['yes'],
+    steady: ['yes'],
+  };
+  const bad = {
+    fever: ['yes', 'moderate', 'severe'],
+    pain: ['moderate', 'severe'],
+    swelling: ['yes'],
+    fasted: ['yes'],
+    meds: ['no'],
+    steady: ['no'],
+  };
+  const warn = { fever: ['mild'], pain: ['mild'] };
+  if ((good[key] || []).includes(value)) return 'pill-ok';
+  if ((bad[key] || []).includes(value)) return 'pill-danger';
+  if ((warn[key] || []).includes(value)) return 'pill-warn';
+  return 'pill-info';
+}
+
+function channelBadge(channel) {
+  const ch = String(channel || 'sms').toLowerCase();
+  const cls =
+    ch === 'email'
+      ? 'chan-email'
+      : ch === 'slack'
+        ? 'chan-slack'
+        : ch === 'booking'
+          ? 'chan-booking'
+          : 'chan-sms';
+  return `<span class="chan-badge ${cls}">${esc(CHANNEL_ICON[ch] || '•')} ${esc(ch)}</span>`;
+}
+
+// ------------------------------ shell / navigation ------------------------------
+const PAGE_META = {
+  simulator: { title: 'Live Simulator', crumb: 'Workspace / Live Simulator' },
+  batch: { title: "Today's Care List", crumb: 'Workspace / Campaign Queue' },
+  history: { title: 'Call History', crumb: 'Workspace / Call History' },
+};
+
+function closeSidebar() {
+  $('app').classList.remove('sidebar-open');
+}
+
+function switchTab(tab) {
+  if (!PAGE_META[tab]) return;
+  state.tab = tab;
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === tab));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('is-active', p.id === `tab-${tab}`));
+  $('pageTitle').textContent = PAGE_META[tab].title;
+  $('pageCrumb').textContent = PAGE_META[tab].crumb;
+  closeSidebar();
+  if (tab === 'history') loadHistory();
+}
+
+function wireShell() {
+  $('nav').addEventListener('click', (e) => {
+    const btn = e.target.closest('.tab');
+    if (!btn) return;
+    switchTab(btn.dataset.tab);
+  });
+
+  $('navAudit').addEventListener('click', () => {
+    state.historyFilter = 'escalated';
+    setHistoryFilterPills();
+    switchTab('history');
+    renderHistory();
+  });
+
+  $('btnMenu').addEventListener('click', () => $('app').classList.add('sidebar-open'));
+  $('sidebarScrim').addEventListener('click', closeSidebar);
+
+  // Global search filters the history list and the batch queue.
+  const onSearch = debounce((value) => {
+    state.search = value;
+    if ($('globalSearch').value !== value) $('globalSearch').value = value;
+    if ($('historySearch').value !== value) $('historySearch').value = value;
+    renderHistory();
+    renderBatch();
+  }, 180);
+
+  $('globalSearch').addEventListener('input', (e) => onSearch(e.target.value));
+  $('historySearch').addEventListener('input', (e) => onSearch(e.target.value));
+}
+
+async function loadHealth() {
+  try {
+    state.health = await api('/health');
+  } catch {
+    state.health = { twilioConfigured: false };
+  }
+
+  const pill = $('modePill');
+  const topPill = $('twilioPillTop');
+  if (twilioConnected()) {
+    pill.textContent = 'Twilio Connected';
+    pill.className = 'pill pill-info';
+    if (topPill) {
+      topPill.textContent = 'Twilio Connected';
+      topPill.className = 'pill pill-info';
+    }
+  } else {
+    pill.textContent = 'Simulator Ready';
+    pill.className = 'pill pill-ok';
+    if (topPill) {
+      topPill.textContent = 'Simulator Ready';
+      topPill.className = 'pill pill-ok';
+    }
+  }
+
+  const hint = $('twilioHint');
+  if (hint) {
+    hint.textContent = twilioConnected()
+      ? 'Twilio is connected: real calls and real SMS are available.'
+      : 'Twilio is not configured yet — calls run in the chat simulator and escalation SMS are mocked (logged + stored). Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and a real TWILIO_PHONE_NUMBER to .env to dial real phones.';
+  }
+  if ($('btnRealBatch')) {
+    $('btnRealBatch').title = twilioConnected() ? '' : 'Twilio not configured — use the simulator';
+  }
+  const updated = $('sideUpdated');
+  if (updated) updated.textContent = timeOf(Date.now());
+}
+
+async function loadScenarios() {
+  try {
+    state.scenarios = await api('/api/scenarios');
+  } catch {
+    state.scenarios = [];
+  }
+
+  const select = $('simScenario');
+  if (state.scenarios.length) {
+    select.innerHTML = state.scenarios
+      .map((s) => `<option value="${esc(s.key)}">${esc(s.title)}</option>`)
+      .join('');
+    select.value = state.scenarioKey;
+  }
+
+  // Skeleton preset cards → real quick-start cards.
+  $('presetSkeletons').classList.add('hidden');
+  $('presetGrid').classList.remove('hidden');
+  renderAnswers();
+}
+
+function applySetup({ scenarioKey, name, caregiver, reason } = {}) {
+  const select = $('simScenario');
+  if (scenarioKey) {
+    state.scenarioKey = scenarioKey;
+    if ([...select.options].some((o) => o.value === scenarioKey)) select.value = scenarioKey;
+  }
+  if (name !== undefined) $('simName').value = name;
+  if (caregiver !== undefined) $('simCaregiver').value = caregiver;
+  if (reason !== undefined) $('simReason').value = reason;
+  renderAnswers();
+}
+
+function wirePresets() {
+  $('presetGrid').addEventListener('click', (e) => {
+    const card = e.target.closest('[data-preset]');
+    if (!card) return;
+    const preset = PRESETS[card.dataset.preset];
+    if (!preset) return;
+    applySetup(preset);
+    startCall();
+  });
+}
+
+// ------------------------------ simulator ------------------------------
+function wireSimulator() {
+  $('btnStartCall').addEventListener('click', startCall);
+  $('btnHeroNewCall').addEventListener('click', startCall);
+  $('cfNewCall').addEventListener('click', startCall);
+  $('btnEndCall').addEventListener('click', endCall);
+  $('cfAudit').addEventListener('click', () => {
+    if (state.callId) openCallModal(state.callId);
+  });
+
+  $('chatForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sendTurn();
+  });
+
+  $('simScenario').addEventListener('change', () => {
+    const key = $('simScenario').value;
+    const preset = SIM_DEFAULTS[key];
+    if (preset) applySetup({ ...preset, scenarioKey: key });
+    state.scenarioKey = key;
+    renderAnswers();
+  });
+}
+
+// The single #voiceBar node is docked into the visible host (setup card or live hero).
+function dockVoiceBar() {
+  const bar = $('voiceBar');
+  if (!bar) return;
+  const host = state.callId ? $('voiceHostLive') : $('voiceHostEmpty');
+  if (host && bar.parentElement !== host) host.appendChild(bar);
+}
+
+function updateHeroTags() {
+  const meta = state.heroMeta || {};
+  const name = meta.name || $('simName').value.trim() || 'Patient';
+  $('liveName').textContent = name;
+  $('liveAvatar').textContent = initialsOf(name);
+  $('liveScenarioTag').textContent = scenarioLabel(meta.scenarioKey || state.scenarioKey);
+  $('liveReasonTag').textContent = meta.reason || $('simReason').value.trim() || 'General check-in';
+  const cg = meta.caregiverPhone || $('simCaregiver').value.trim();
+  $('liveCaregiverTag').textContent = cg ? `caregiver ${maskPhone(cg)}` : 'no caregiver on file';
+}
+
+function startTimer() {
+  stopTimer();
+  state.callStartedAt = Date.now();
+  $('callTimer').textContent = '00:00';
+  state.timerId = setInterval(() => {
+    if (!state.callStartedAt) return;
+    const secs = Math.max(0, Math.floor((Date.now() - state.callStartedAt) / 1000));
+    $('callTimer').textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(
+      secs % 60
+    ).padStart(2, '0')}`;
+  }, 1000);
+}
+
+function stopTimer() {
+  if (state.timerId) clearInterval(state.timerId);
+  state.timerId = null;
+}
+
+function resetSimState() {
+  if (state.callStream) {
+    state.callStream.close();
+    state.callStream = null;
+  }
+  stopTimer();
+  stopSpeaking({ silent: true });
+  abortRecognition();
+  state.callId = null;
+  state.transcript = [];
+  state.answers = {};
+  state.redFlags = [];
+  state.tools = [];
+  state.escalation = null;
+  state.notifications = [];
+  state.actionUrl = '';
+  state.summary = '';
+  state.outcome = '';
+  state.nurseStatus = 'none';
+  state.booking = null;
+  state.followUpBooking = null;
+  state.heroMeta = null;
+  state.done = false;
+  state.sending = false;
+  state.lastNomiReply = '';
+  state.lastLatencies = [];
+  state.callStartedAt = null;
+  $('summaryBar').innerHTML = '';
+  $('chatLog').innerHTML = '';
+  $('chatInput').value = '';
+  $('callTimer').textContent = '00:00';
+  renderLatency();
+  renderVoiceControls();
+  dockVoiceBar();
+}
+
+async function startCall() {
+  const btn = $('btnStartCall');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Starting…';
+  try {
+    resetSimState();
+    const scenarioKey = $('simScenario').value;
+    const patientName = $('simName').value.trim() || 'Rakesh Kumar';
+    const payload = {
+      name: patientName,
+      phone: '+919800000001',
+      caregiverPhone: $('simCaregiver').value.trim(),
+      scenarioKey,
+      reason: $('simReason').value.trim(),
+      language: 'en-IN',
+    };
+
+    const data = await api('/api/simulator/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    state.callId = data.callId;
+    state.scenarioKey = scenarioKey;
+    state.status = data.call?.status || 'in_progress';
+    state.heroMeta = {
+      name: patientName,
+      scenarioKey,
+      reason: payload.reason,
+      caregiverPhone: payload.caregiverPhone,
+    };
+
+    $('simEmpty').classList.add('hidden');
+    $('simView').classList.remove('hidden');
+
+    startTimer();
+    dockVoiceBar();
+    updateHeroTags();
+    subscribeCallStream(data.callId);
+    pushBubble('nomi', data.nomiReply);
+    state.lastNomiReply = data.nomiReply || '';
+    renderSim();
+    loadActionLink();
+    toast('New call started', 'ok');
+
+    if (state.voiceMode) {
+      // Voice Mode: speak the greeting, then start listening automatically.
+      speak(state.lastNomiReply, {
+        onEnd: () => {
+          if (!state.done) listenOnce();
+        },
+      });
+    } else {
+      $('chatInput').focus();
+    }
+  } catch (err) {
+    toast(err.message, 'danger');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+function subscribeCallStream(callId) {
+  if (state.callStream) state.callStream.close();
+  const es = new EventSource(`/api/calls/${callId}/events`);
+  es.onmessage = (evt) => {
+    let data = null;
+    try {
+      data = JSON.parse(evt.data);
+    } catch {
+      return;
+    }
+    handleCallEvent(data);
+  };
+  state.callStream = es;
+}
+
+function handleCallEvent(ev) {
+  if (!ev || !ev.type || !state.callId) return;
+
+  if (ev.type === 'transcript') {
+    pushBubble(ev.speaker, ev.text, ev.ts);
+    return;
+  }
+
+  if (ev.type === 'tool') {
+    state.tools.push({ name: ev.name, args: ev.args || {}, result: ev.result || {} });
+    state.tools = state.tools.slice(-14);
+    renderTools();
+    return;
+  }
+
+  if (ev.type === 'answer') {
+    state.answers[ev.key] = {
+      raw: ev.raw,
+      normalized: ev.normalized,
+      confidence: ev.confidence,
+    };
+    renderAnswers();
+    return;
+  }
+
+  if (ev.type === 'red_flag') {
+    if (!state.redFlags.some((f) => f.reason === ev.reason)) {
+      state.redFlags.push({ reason: ev.reason, severity: ev.severity, key: ev.key });
+      toast(`Red flag detected — ${ev.reason}`, 'danger');
+    }
+    renderFlags();
+    return;
+  }
+
+  if (ev.type === 'escalation') {
+    state.escalation = { recipient: ev.recipient, status: ev.status, message: ev.message };
+    renderEscalation();
+    return;
+  }
+
+  if (ev.type === 'notification') {
+    const key = `${ev.channel}:${ev.role}:${ev.recipient}`;
+    if (!state.notifications.some((n) => `${n.channel}:${n.role}:${n.recipient}` === key)) {
+      state.notifications.push({
+        channel: ev.channel,
+        role: ev.role,
+        recipient: ev.recipient,
+        status: ev.status,
+        mock: Boolean(ev.mock),
+        id: ev.id || '',
+        error: ev.error || '',
+      });
+      const chan = String(ev.channel || 'alert').toUpperCase();
+      toast(`${chan} ${ev.mock ? 'mock ' : ''}sent → ${prettyStatus(ev.role || 'care team')}`, ev.mock ? 'warn' : 'ok');
+    }
+    renderNotifications();
+    return;
+  }
+
+  if (ev.type === 'interrupted') {
+    // Barge-in reported by the voice bridge (ConversationRelay / harness).
+    pushBubble('note', 'Patient interrupted (barge-in)');
+    return;
+  }
+
+  if (ev.type === 'end') {
+    state.status = ev.status;
+    state.outcome = ev.outcome || state.outcome;
+    state.summary = ev.summary || state.summary;
+    state.done = true;
+    stopTimer();
+    abortRecognition();
+    renderSim();
+    loadActionLink();
+    refreshCallExtras();
+    toast(`Call ${prettyStatus(ev.status)}`, ev.status === 'escalated' ? 'warn' : 'ok');
+  }
+}
+
+// Signed magic link to the Nurse Action Page for the active call.
+async function loadActionLink() {
+  if (!state.callId || state.actionUrl) return;
+  const callId = state.callId;
+  try {
+    const data = await api(`/api/calls/${callId}/action-link`);
+    if (state.callId !== callId) return; // new call started meanwhile
+    state.actionUrl = data.url || '';
+    renderNotifications();
+    renderCallFooter();
+  } catch {
+    /* non-fatal: the link is also available in Call History */
+  }
+}
+
+// Pull the persisted call record once a call finishes (outcome, bookings, nurse
+// status, magic link) — read-only GET, no extra backend surface needed.
+async function refreshCallExtras() {
+  const callId = state.callId;
+  if (!callId) return;
+  try {
+    const call = await api(`/api/calls/${callId}`);
+    if (state.callId !== callId) return;
+    state.outcome = call.outcome || state.outcome;
+    state.nurseStatus = call.nurseStatus || state.nurseStatus;
+    state.summary = call.summary || state.summary;
+    if (call.actionUrl) state.actionUrl = call.actionUrl;
+    const hadBooking = Boolean(state.booking || state.followUpBooking);
+    state.booking = call.booking || state.booking;
+    state.followUpBooking = call.followUpBooking || state.followUpBooking;
+    if (!hadBooking && (state.booking || state.followUpBooking)) {
+      const b = state.booking || state.followUpBooking;
+      toast(b?.mock ? 'Booking created (mock)' : 'Booking confirmed', 'ok');
+    }
+    renderNotifications();
+    renderHero();
+    renderCallFooter();
+  } catch {
+    /* non-fatal */
+  }
+}
+
+// Deduped bubble append: the same line can arrive from both SSE and the turn response.
+function pushBubble(speaker, text, ts, meta = null) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return;
+  const when = ts ? new Date(ts) : new Date();
+  const last = state.transcript[state.transcript.length - 1];
+  if (
+    last &&
+    last.speaker === speaker &&
+    last.text === clean &&
+    Math.abs(when.getTime() - new Date(last.ts).getTime()) < 8000
+  ) {
+    // Same line arrived twice (SSE + turn response): keep the extra metadata.
+    if (meta && typeof meta.latencyMs === 'number' && last.latencyMs == null) {
+      last.latencyMs = meta.latencyMs;
+      renderTranscript();
+    }
+    return;
+  }
+  state.transcript.push({
+    speaker,
+    text: clean,
+    ts: when.toISOString(),
+    ...(meta && typeof meta.latencyMs === 'number' ? { latencyMs: meta.latencyMs } : {}),
+  });
+  renderTranscript();
+}
+
+function setComposerEnabled(enabled) {
+  $('chatInput').disabled = !enabled;
+  $('sendBtn').disabled = !enabled;
+  $('chatInput').placeholder = enabled
+    ? state.voiceMode
+      ? 'Text fallback: type what the patient says…'
+      : 'Type what the patient says (English / Hindi / Hinglish)…'
+    : 'Call ended — press Start New Call to run another.';
+}
+
+// Text-mode submit (chat form).
+async function sendTurn() {
+  const input = $('chatInput');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  await submitPatientTurn(text, { source: 'text' });
+}
+
+// Closes the live call through the same endpoint a patient turn uses: the model
+// sees "please end the call" and calls end_call (outcome stopped).
+async function endCall() {
+  if (!state.callId || state.done || state.sending) return;
+  stopSpeaking({ silent: true });
+  abortRecognition();
+  const callId = state.callId;
+  await submitPatientTurn('Please end the call now.', { source: 'control' });
+  if (state.callId === callId && !state.done) {
+    toast('Nomi kept the line open — reply, or start a new call.', 'warn');
+  }
+}
+
+// Shared by Text Mode (typed) and Voice Mode (SpeechRecognition transcript).
+async function submitPatientTurn(text, { source = 'text' } = {}) {
+  const clean = String(text ?? '').trim();
+  if (!clean || !state.callId || state.done || state.sending) return;
+
+  // Pin the call: if the user starts a new call while this turn is in flight,
+  // the late response must not touch the new call's UI state.
+  const callId = state.callId;
+
+  state.sending = true;
+  setComposerEnabled(false);
+  if (state.voiceMode) setVoiceStatus('Thinking…');
+  renderVoiceControls();
+  renderHero();
+
+  const startedAt = performance.now();
+
+  try {
+    const data = await api(`/api/simulator/${callId}/turn`, {
+      method: 'POST',
+      body: JSON.stringify({ text: clean }),
+    });
+
+    if (state.callId !== callId) return; // stale response from a previous call
+
+    const latencyMs = Math.round(performance.now() - startedAt);
+    recordLatency(latencyMs);
+
+    // In Voice Mode the round-trip time is painted on Nomi's bubble too.
+    pushBubble(
+      'nomi',
+      data.nomiReply,
+      undefined,
+      source === 'voice' ? { latencyMs } : undefined
+    );
+    state.lastNomiReply = data.nomiReply || '';
+    state.status = data.status;
+    state.done = Boolean(data.done);
+    state.summary = data.summary || '';
+    if (data.outcome) state.outcome = data.outcome;
+
+    if (Array.isArray(data.answers)) {
+      state.answers = {};
+      for (const a of data.answers) {
+        state.answers[a.key] = { raw: a.raw, normalized: a.normalized, confidence: a.confidence };
+      }
+    }
+    if (Array.isArray(data.redFlags)) {
+      state.redFlags = data.redFlags.map((f) => ({
+        reason: f.reason,
+        severity: f.severity,
+        key: f.key,
+      }));
+    }
+    renderSim();
+    if (state.done) refreshCallExtras();
+
+    if (state.voiceMode && state.lastNomiReply) {
+      // Speak the reply, then listen again unless the call has ended.
+      speak(state.lastNomiReply, {
+        onEnd: () => {
+          if (state.done) {
+            setVoiceStatus('Call ended');
+            renderVoiceControls();
+          } else {
+            listenOnce();
+          }
+        },
+      });
+    } else if (state.done) {
+      setVoiceStatus('Call ended');
+    }
+  } catch (err) {
+    if (state.callId === callId) {
+      toast(err.message, 'danger');
+      setVoiceStatus(state.voiceMode ? 'Reply failed — click Listen to retry' : 'Idle');
+    }
+  } finally {
+    if (state.callId === callId) {
+      state.sending = false;
+      setComposerEnabled(!state.done);
+      renderVoiceControls();
+      renderHero();
+      if (!state.voiceMode && !state.done) $('chatInput').focus();
+    }
+  }
+}
+
+function renderTranscript() {
+  const log = $('chatLog');
+  if (!log) return;
+  log.innerHTML = state.transcript
+    .map((m) => {
+      if (m.speaker === 'note') {
+        return `<div class="bubble bubble-note">${esc(m.text)}</div>`;
+      }
+      const isNomi = m.speaker === 'nomi';
+      const latency =
+        isNomi && typeof m.latencyMs === 'number'
+          ? `<span class="bubble-latency" title="round-trip latency">${(m.latencyMs / 1000).toFixed(1)}s</span>`
+          : '';
+      return `<div class="bubble bubble-${isNomi ? 'nomi' : 'patient'}">${esc(
+        m.text
+      )}${latency}<span class="bubble-meta">${isNomi ? 'Nomi' : 'Patient'} · ${timeOf(m.ts)}</span></div>`;
+    })
+    .join('');
+  log.scrollTop = log.scrollHeight;
+}
+
+
+
+
+// ------------------------------ voice mode (browser TTS + STT) ------------------------------
+function setVoiceStatus(text) {
+  const pill = $('voiceStatePill');
+  if (!pill) return;
+  const label = text || 'Idle';
+  pill.textContent = label;
+  const t = label.toLowerCase();
+  pill.className = `pill ${
+    t.includes('speaking')
+      ? 'pill-accent'
+      : t.includes('listening')
+        ? 'pill-live'
+        : t.includes('thinking')
+          ? 'pill-warn'
+          : 'pill-muted'
+  }`;
+
+  const footer = $('voiceFooterState');
+  if (footer) {
+    footer.textContent = !state.voiceMode
+      ? ''
+      : state.speaking
+        ? 'Nomi is speaking… (Esc interrupts)'
+        : state.listening
+          ? 'Listening… speak now'
+          : '';
+  }
+
+  renderWaveform();
+  renderLiveStatus();
+}
+
+function setVoiceHint(text) {
+  const node = $('voiceHint');
+  if (node) node.textContent = text || '';
+}
+
+// Voices are filtered by the selected language; falls back to every voice.
+function refreshVoices() {
+  const synth = window.speechSynthesis;
+  const select = $('voiceName');
+  if (!synth || !select) return;
+
+  const all = synth.getVoices() || [];
+  state.voices = all;
+
+  const lang = ($('voiceLang').value || 'en-IN').toLowerCase();
+  const prefix = lang.split('-')[0];
+
+  let list = all.filter((v) => String(v.lang || '').toLowerCase().startsWith(lang));
+  if (!list.length) list = all.filter((v) => String(v.lang || '').toLowerCase().startsWith(prefix));
+  if (!list.length) list = all; // nothing matches -> show every installed voice
+
+  const previous = select.value;
+  select.innerHTML = list.length
+    ? list
+        .map((v) => `<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.lang)}</option>`)
+        .join('')
+    : '<option value="">Default system voice</option>';
+
+  if (previous && list.some((v) => v.name === previous)) select.value = previous;
+  else select.selectedIndex = 0;
+}
+
+function initVoice() {
+  const synth = window.speechSynthesis;
+  state.voiceReady = Boolean(synth && typeof window.SpeechSynthesisUtterance === 'function');
+  state.sttReady = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  const pill = $('voiceSupportPill');
+  if (state.voiceReady) {
+    pill.textContent = 'Browser Voice: Ready';
+    pill.className = 'pill pill-ok';
+  } else {
+    pill.textContent = 'Browser Voice: Not supported';
+    pill.className = 'pill pill-warn';
+  }
+
+  if (state.voiceReady) {
+    refreshVoices();
+    if (typeof synth.onvoiceschanged !== 'undefined') synth.onvoiceschanged = refreshVoices;
+    setTimeout(refreshVoices, 500); // Chrome populates voices asynchronously
+  } else {
+    document.querySelectorAll('#modeToggle .seg-btn').forEach((b) => {
+      if (b.dataset.mode === 'voice') {
+        b.disabled = true;
+        b.title = 'This browser does not support speech synthesis';
+      }
+    });
+  }
+
+  setVoiceHint(
+    state.voiceReady && state.sttReady
+      ? 'Voice Mode speaks Nomi’s replies and listens for your answer (Chrome or Edge recommended).'
+      : state.voiceReady
+        ? 'Speech output works; speech input is not supported here — type patient replies.'
+        : 'This browser has no speech support — Text Mode stays active.'
+  );
+
+  setMode('text');
+  setVoiceStatus('Idle');
+}
+
+function wireVoice() {
+  $('modeToggle').addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn || btn.disabled) return;
+    setMode(btn.dataset.mode);
+  });
+
+  $('voiceLang').addEventListener('change', refreshVoices);
+
+  $('voiceRate').addEventListener('input', () => {
+    $('voiceRateLabel').textContent = Number($('voiceRate').value).toFixed(2);
+  });
+
+  $('btnInterrupt').addEventListener('click', interruptSpeaking);
+  $('btnListen').addEventListener('click', () => listenOnce());
+  $('btnSpeakAgain').addEventListener('click', () => {
+    if (!state.lastNomiReply) {
+      toast('Nothing to replay yet');
+      return;
+    }
+    speak(state.lastNomiReply, {
+      onEnd: () => {
+        if (state.voiceMode && !state.done) listenOnce();
+      },
+    });
+  });
+  $('linkTextFallback').addEventListener('click', (e) => {
+    e.preventDefault();
+    $('chatInput').focus();
+    toast('Type the patient reply and press Send');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.speaking) {
+      e.preventDefault();
+      interruptSpeaking();
+    }
+  });
+}
+
+function setMode(mode) {
+  if (mode === 'voice' && !state.voiceReady) {
+    toast('This browser cannot speak — staying in Text Mode', 'warn');
+    mode = 'text';
+  }
+  state.voiceMode = mode === 'voice';
+
+  document.querySelectorAll('#modeToggle .seg-btn').forEach((b) => {
+    const active = b.dataset.mode === mode;
+    b.classList.toggle('is-active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  ['voiceLang', 'voiceName', 'voiceRate'].forEach((id) => {
+    const el = $(id);
+    if (el) el.disabled = !state.voiceMode;
+  });
+  $('voiceControls').classList.toggle('hidden', !state.voiceMode);
+
+  if (!state.voiceMode) {
+    stopSpeaking({ silent: true });
+    abortRecognition();
+    setVoiceStatus('Idle');
+  } else {
+    setVoiceStatus(state.done ? 'Call ended' : 'Voice ready — press Listen or Start New Call');
+  }
+
+  setComposerEnabled(!state.done);
+  renderVoiceControls();
+  renderWaveform();
+  renderLiveStatus();
+}
+
+// Speak Nomi's line. Cancels any previous utterance; onEnd fires unless the
+// utterance was cancelled (i.e. interrupted).
+function speak(text, { onEnd = null, interruptible = true } = {}) {
+  const done = () => {
+    if (typeof onEnd === 'function') onEnd();
+  };
+  if (!state.voiceReady) {
+    done();
+    return;
+  }
+  const clean = String(text ?? '').trim();
+  if (!clean) {
+    done();
+    return;
+  }
+
+  const synth = window.speechSynthesis;
+  const seq = ++state.speakSeq;
+  try {
+    synth.cancel();
+  } catch {
+    /* ignore */
+  }
+
+  const utter = new window.SpeechSynthesisUtterance(clean);
+  const selected = (state.voices || []).find((v) => v.name === $('voiceName').value) || null;
+  if (selected) utter.voice = selected;
+  utter.lang = $('voiceLang').value || 'en-IN';
+  const rate = Number($('voiceRate').value);
+  utter.rate = Number.isFinite(rate) ? rate : 0.95;
+  utter.pitch = 1;
+
+  state.speaking = true;
+  state.interruptible = interruptible !== false;
+  setVoiceStatus('Nomi is speaking…');
+  renderVoiceControls();
+
+  let finished = false;
+  let safety = null;
+  const finish = (reason) => {
+    if (finished) return;
+    finished = true;
+    if (safety) clearTimeout(safety);
+    if (seq !== state.speakSeq) return; // superseded by a newer utterance
+    state.speaking = false;
+    renderVoiceControls();
+    if (reason === 'cancel') return; // interrupted: the caller decides what is next
+    setVoiceStatus(state.done ? 'Call ended' : state.voiceMode ? 'Listening…' : 'Idle');
+    done();
+  };
+
+  // Safety net: some browsers/voices never fire onend — never leave the UI
+  // stuck in "speaking" (estimate generously: ~110ms per char + 2.5s).
+  safety = setTimeout(() => finish('end'), clean.length * 110 + 2500);
+
+  utter.onend = () => finish('end');
+  utter.onerror = (event) => {
+    const code = String(event?.error || '');
+    if (code === 'canceled' || code === 'interrupted') {
+      finish('cancel');
+    } else {
+      console.warn('[voice] tts error:', code || 'unknown');
+      finish('error');
+    }
+  };
+
+  try {
+    synth.speak(utter);
+  } catch (err) {
+    console.warn('[voice] speak failed:', err.message);
+    finish('error');
+  }
+}
+
+function stopSpeaking({ silent = false } = {}) {
+  state.speakSeq += 1; // invalidate any pending onend handler
+  state.speaking = false;
+  state.interruptible = true;
+  try {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+  } catch {
+    /* ignore */
+  }
+  renderVoiceControls();
+  renderWaveform();
+  if (!silent) setVoiceStatus('Idle');
+}
+
+function abortRecognition() {
+  state.listening = false;
+  try {
+    if (state.recognition) state.recognition.abort();
+  } catch {
+    /* ignore */
+  }
+  state.recognition = null;
+}
+
+// One-shot speech recognition turn: transcript goes to the same /turn endpoint.
+function listenOnce() {
+  if (state.done) {
+    setVoiceStatus('Call ended');
+    return;
+  }
+  if (state.sending || state.speaking || state.listening) return;
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    setVoiceStatus('Voice input not supported — type the reply');
+    return;
+  }
+
+  abortRecognition();
+
+  const rec = new SR();
+  state.recognition = rec;
+  rec.lang = $('voiceLang').value || 'en-IN';
+  rec.interimResults = false;
+  rec.continuous = false;
+  rec.maxAlternatives = 1;
+
+  rec.onstart = () => {
+    state.listening = true;
+    setVoiceStatus('Listening…');
+    renderVoiceControls();
+  };
+
+  rec.onresult = (event) => {
+    const transcript = String(event?.results?.[0]?.[0]?.transcript || '').trim();
+    state.listening = false;
+    renderVoiceControls();
+    if (!transcript) return;
+    pushBubble('patient', transcript);
+    setVoiceStatus('Thinking…');
+    submitPatientTurn(transcript, { source: 'voice' });
+  };
+
+  rec.onerror = (event) => {
+    state.listening = false;
+    const code = String(event?.error || 'error');
+    if (code === 'no-speech' || code === 'aborted') {
+      setVoiceStatus('Could not hear — click Listen to try again');
+    } else if (code === 'not-allowed' || code === 'service-not-allowed') {
+      setVoiceStatus('Mic blocked — allow access, or type the reply');
+      setVoiceHint('Microphone permission was denied. Allow it in the address bar, then click Listen.');
+    } else {
+      setVoiceStatus(`Mic error (${code}) — click Listen to retry`);
+    }
+    renderVoiceControls();
+  };
+
+  rec.onend = () => {
+    state.listening = false;
+    renderVoiceControls();
+    renderWaveform();
+  };
+
+  try {
+    rec.start();
+  } catch {
+    state.listening = false;
+    setVoiceStatus('Mic busy — click Listen again');
+    renderVoiceControls();
+  }
+}
+
+// Barge-in: stop Nomi mid-sentence, note it in the chat, start listening again.
+function interruptSpeaking() {
+  if (!state.speaking) return;
+  stopSpeaking({ silent: true });
+  pushBubble('note', 'Patient interrupted');
+  setVoiceStatus(state.voiceMode && !state.done ? 'Listening…' : 'Idle');
+  if (state.voiceMode && state.sttReady && !state.done) listenOnce();
+  renderWaveform();
+}
+
+function renderVoiceControls() {
+  const wrap = $('voiceControls');
+  if (!wrap) return;
+  const closed = Boolean(state.callId) && state.done;
+  wrap.classList.toggle('hidden', !state.voiceMode || closed);
+
+  const speaking = state.speaking && state.interruptible !== false;
+  const btnInterrupt = $('btnInterrupt');
+  if (btnInterrupt) {
+    btnInterrupt.classList.toggle('hidden', !speaking);
+    btnInterrupt.disabled = !speaking;
+  }
+
+  const btnListen = $('btnListen');
+  if (btnListen) {
+    btnListen.disabled =
+      !state.sttReady || state.speaking || state.sending || state.listening || state.done;
+    btnListen.textContent = state.listening ? '🎙 Listening…' : '🎙 Listen';
+  }
+
+  const btnSpeak = $('btnSpeakAgain');
+  if (btnSpeak) {
+    btnSpeak.disabled = !state.voiceReady || !state.lastNomiReply || state.speaking;
+  }
+
+  const footer = $('voiceFooterState');
+  if (footer) {
+    footer.textContent = !state.voiceMode
+      ? ''
+      : state.speaking
+        ? 'Nomi is speaking… (Esc interrupts)'
+        : state.listening
+          ? 'Listening… speak now'
+          : '';
+  }
+}
+
+// ------------------------------ latency telemetry ------------------------------
+function recordLatency(ms) {
+  const value = Math.max(0, Math.round(Number(ms) || 0));
+  state.lastLatencies.push(value);
+  if (state.lastLatencies.length > 10) state.lastLatencies = state.lastLatencies.slice(-10);
+  renderLatency();
+}
+
+function renderLatency() {
+  const node = $('latencyCard');
+  if (!node) return;
+  const arr = state.lastLatencies;
+  if (!arr.length) {
+    node.innerHTML =
+      '<p class="hint">No turns yet — latency is measured for every patient reply round-trip.</p>';
+    return;
+  }
+  const last = arr[arr.length - 1];
+  const avg = Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
+  const lc = last < 1500 ? 'lc-ok' : last <= 2500 ? 'lc-warn' : 'lc-danger';
+
+  node.innerHTML = `
+    <div class="latency-grid">
+      <div class="latency-cell">
+        <div class="lc-label">Last reply</div>
+        <div class="lc-value ${lc}">${last} ms</div>
+      </div>
+      <div class="latency-cell">
+        <div class="lc-label">Avg (last ${arr.length})</div>
+        <div class="lc-value lc-muted">${avg} ms</div>
+      </div>
+      <div class="latency-cell">
+        <div class="lc-label">Turns</div>
+        <div class="lc-value lc-muted">${arr.length}</div>
+      </div>
+    </div>`;
+}
+
+// ------------------------------ twilio voice helpers ------------------------------
+async function loadVoiceStatus() {
+  try {
+    const data = await api('/api/voice/status');
+    state.twilioConfigured = Boolean(data.twilioConfigured);
+  } catch {
+    state.twilioConfigured = Boolean(state.health?.twilioConfigured);
+  }
+  const btn = $('btnTestSay');
+  if (!btn) return;
+  btn.disabled = !state.twilioConfigured;
+  btn.title = state.twilioConfigured
+    ? 'Place a Twilio test call that speaks a message'
+    : 'Twilio not configured — set TWILIO_* env vars to enable';
+}
+
+function wireTestSay() {
+  $('btnTestSay').addEventListener('click', () => {
+    if (!state.twilioConfigured) {
+      toast('Twilio not configured — set TWILIO_* env vars first', 'warn');
+      return;
+    }
+    $('testSayRow').classList.toggle('hidden');
+  });
+
+  $('btnTestSayGo').addEventListener('click', async () => {
+    const phone = $('testSayPhone').value.trim();
+    const message = $('testSayMsg').value.trim();
+    if (!phone) {
+      toast('Enter a phone number for the Twilio test call', 'warn');
+      return;
+    }
+    try {
+      const data = await api('/api/voice/test-say', {
+        method: 'POST',
+        body: JSON.stringify({ phone, message: message || undefined }),
+      });
+      toast(`Twilio test call placed · ${data.sid || 'ok'}`, 'ok');
+    } catch (err) {
+      toast(err.message, 'danger');
+    }
+  });
+}
+
+
+
+
+
+
+// ------------------------------ simulator rendering ------------------------------
+function renderSim() {
+  renderHero();
+  renderCallFooter();
+  renderAnswers();
+  renderFlags();
+  renderTools();
+  renderEscalation();
+  renderNotifications();
+  renderLatency();
+  renderVoiceControls();
+}
+
+function renderWaveform() {
+  const wf = $('waveform');
+  if (!wf) return;
+  const active = Boolean(state.callId) && !state.done;
+  wf.classList.toggle('is-live', active);
+  wf.classList.toggle('is-speaking', active && state.voiceMode && state.speaking);
+  wf.classList.toggle('is-listening', active && state.voiceMode && state.listening);
+}
+
+function renderLiveStatus() {
+  const node = $('liveStatusSub');
+  if (!node) return;
+
+  if (state.done) {
+    node.textContent = `Call ended${state.outcome ? ` · ${prettyStatus(state.outcome)}` : ''}`;
+    return;
+  }
+  if (state.voiceMode && state.speaking) {
+    node.textContent = 'Nomi is speaking…';
+    return;
+  }
+  if (state.voiceMode && state.listening) {
+    node.textContent = 'Listening…';
+    return;
+  }
+  if (state.sending) {
+    node.textContent = 'Nomi is thinking…';
+    return;
+  }
+  node.textContent = state.voiceMode
+    ? 'Voice ready'
+    : `Call in progress · ${prettyStatus(state.status || 'in_progress')}`;
+}
+
+function renderHero() {
+  const pill = $('callStatusPill');
+  if (!pill) return;
+  const status = state.status || 'in_progress';
+  pill.textContent = prettyStatus(status);
+  pill.className = `pill ${STATUS_PILL[status] || 'pill-muted'}`;
+
+  const hero = $('liveHero');
+  if (hero) hero.classList.toggle('is-escalated', status === 'escalated');
+
+  const topCall = $('topCallPill');
+  if (topCall) {
+    if (!state.callId) {
+      topCall.textContent = 'No active call';
+      topCall.className = 'pill pill-muted';
+    } else {
+      const who = state.heroMeta?.name || 'Active call';
+      topCall.textContent = `${who} · ${prettyStatus(status)}`;
+      topCall.className = `pill ${
+        state.done ? (status === 'escalated' ? 'pill-danger' : 'pill-ok') : 'pill-accent'
+      }`;
+    }
+  }
+
+  renderWaveform();
+  renderLiveStatus();
+}
+
+// Rich "call completed" footer replaces the composer once the call is closed.
+function renderCallFooter() {
+  const footer = $('callFooter');
+  const form = $('chatForm');
+  const closed = Boolean(state.callId) && state.done;
+
+  if (footer) footer.classList.toggle('hidden', !closed);
+  if (form) form.classList.toggle('hidden', closed);
+
+  const hint = $('chatHint');
+  if (hint) hint.textContent = closed ? 'Call closed' : 'Live transcript';
+
+  if (!closed) return;
+
+  const status = state.status || 'completed';
+  const pill = $('cfStatusPill');
+  if (pill) {
+    pill.textContent = state.outcome
+      ? `${prettyStatus(status)} · ${prettyStatus(state.outcome)}`
+      : prettyStatus(status);
+    pill.className = `pill ${STATUS_PILL[status] || 'pill-muted'}`;
+  }
+
+  const bar = $('summaryBar');
+  if (bar) {
+    bar.innerHTML = state.summary
+      ? `<span class="summary-label">Nomi summary</span><p>${esc(state.summary)}</p>`
+      : '<p class="hint">No summary was recorded for this call.</p>';
+  }
+
+  const link = $('cfActionLink');
+  if (link) {
+    if (state.actionUrl) {
+      link.href = state.actionUrl;
+      link.classList.remove('hidden');
+    } else {
+      link.classList.add('hidden');
+    }
+  }
+}
+
+function renderAnswers() {
+  const node = $('answersCard');
+  if (!node) return;
+
+  const scenario = scenarioByKey(state.scenarioKey);
+  const keys = scenario ? scenario.questions.map((q) => q.key) : Object.keys(state.answers);
+  const answeredCount = Object.keys(state.answers).length;
+
+  if (!keys.length) {
+    node.innerHTML =
+      '<div class="placeholder"><span class="ph-dot">?</span>Waiting for Nomi to ask…</div>';
+    return;
+  }
+
+  const rows = keys.map((key) => {
+    const label = ANSWER_LABELS[key] || key;
+    const a = state.answers[key];
+    if (!a) {
+      return `<div class="answer-row"><span class="answer-key">${esc(
+        label
+      )}</span><span class="pill pill-muted">pending</span></div>`;
+    }
+    const lowConfidence = (a.confidence ?? 1) < 0.55 || a.normalized === 'unknown';
+    const conf = typeof a.confidence === 'number' ? a.confidence.toFixed(2) : '—';
+    const flagged = state.redFlags.some((f) =>
+      String(f.reason || '')
+        .toLowerCase()
+        .includes(String(key).toLowerCase())
+    );
+    return `<div class="answer-row ${flagged ? 'is-flag' : ''}">
+      <div>
+        <span class="answer-key">${esc(label)}${
+      flagged ? ' <span class="pill pill-danger">flag</span>' : ''
+    }</span>
+        <span class="answer-raw" title="${esc(a.raw)}">“${esc(a.raw || '')}” · conf ${conf}</span>
+      </div>
+      <span class="pill ${answerTone(key, a.normalized)}">${esc(a.normalized)}${
+      lowConfidence ? ' ⚠' : ''
+    }</span>
+    </div>`;
+  });
+
+  const lead = answeredCount === 0 ? '<p class="hint">Waiting for Nomi to ask…</p>' : '';
+  node.innerHTML = lead + rows.join('');
+}
+
+function renderFlags() {
+  const node = $('flagsCard');
+  const wrap = $('flagsCardWrap');
+  if (!node) return;
+
+  if (state.redFlags.length) {
+    if (wrap) wrap.classList.add('is-alert');
+    node.innerHTML = state.redFlags
+      .map((f) => {
+        const tone = f.severity === 'reschedule' ? 'pill-warn' : 'pill-danger';
+        return `<div class="clinical-alert">
+          <span class="clinical-alert-icon">⚠</span>
+          <div class="clinical-alert-body">
+            <div class="clinical-alert-title">${esc(f.reason)}</div>
+            <div class="clinical-alert-sub">Routing to care team — nurse, Slack and caregiver notified</div>
+            <div class="clinical-alert-meta">
+              <span class="pill ${tone}">${esc(f.severity || 'urgent')}</span>
+              ${f.key ? `<span class="tag tag-muted">${esc(f.key)}</span>` : ''}
+            </div>
+          </div>
+        </div>`;
+      })
+      .join('');
+    return;
+  }
+
+  if (wrap) wrap.classList.remove('is-alert');
+  if (state.done && state.status === 'completed') {
+    const extra = state.outcome === 'rescheduled' ? ' — rescheduled' : ' — call completed';
+    node.innerHTML = `<div class="calm-banner">✓ No red flags detected${extra}</div>`;
+  } else {
+    node.innerHTML = '<div class="monitor-banner">◌ Monitoring… no red flags so far</div>';
+  }
+}
+
+function summarizeTool(name, args, result) {
+  if (name === 'record_answer') {
+    const conf = typeof result?.confidence === 'number' ? result.confidence.toFixed(2) : '—';
+    return `${args.questionKey} → ${result?.normalized || 'unknown'} (conf ${conf})${
+      result?.usedFallback ? ' · keyword fallback' : ''
+    }`;
+  }
+  if (name === 'evaluate_red_flags') {
+    const flags = result?.redFlags || [];
+    return flags.length
+      ? `${flags.length} red flag(s): ${flags.map((f) => f.reason).join(', ')}`
+      : 'no red flags';
+  }
+  if (name === 'request_human_escalation') {
+    return `${result?.severity || args.severity || 'urgent'} → ${
+      result?.recipient || 'caregiver'
+    } · ${result?.smsStatus || 'sent'}`;
+  }
+  if (name === 'end_call') {
+    return `${result?.outcome || args.outcome || 'ok'} · ${result?.status || ''}`;
+  }
+  if (name === 'get_reschedule_slots') {
+    return `${result?.slots?.length ?? 0} slot(s) offered${result?.slots?.[0]?.mock ? ' · mock' : ''}`;
+  }
+  if (name === 'book_reschedule' || name === 'schedule_callback') {
+    return `${result?.label || result?.slotIso || args.slotIso || '—'}${
+      result?.booking?.mock ? ' · mock' : ''
+    }`;
+  }
+  return JSON.stringify(result ?? {}).slice(0, 90);
+}
+
+function renderTools() {
+  const node = $('toolsCard');
+  if (!node) return;
+  if (!state.tools.length) {
+    node.innerHTML =
+      '<div class="placeholder"><span class="ph-dot">⚙</span>Tools will appear here as Nomi records answers and checks red flags.</div>';
+    return;
+  }
+  const recent = [...state.tools].reverse().slice(0, 8);
+  node.innerHTML = recent
+    .map(
+      (t) => `<div class="tool-item">
+        <span class="tool-icon">${esc(TOOL_ICON[t.name] || '⚙')}</span>
+        <div class="tool-body">
+          <div class="tool-name">${esc(t.name)}</div>
+          <div class="tool-summary">${esc(summarizeTool(t.name, t.args, t.result))}</div>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+function renderEscalation() {
+  const node = $('escCard');
+  if (!node) return;
+  const e = state.escalation;
+  if (!e) {
+    node.innerHTML = '';
+    return;
+  }
+  const cls = e.status === 'sent' ? 'pill-ok' : e.status === 'mock_sent' ? 'pill-warn' : 'pill-danger';
+  const label =
+    e.status === 'mock_sent'
+      ? 'mock SMS (Twilio not configured)'
+      : e.status === 'sent'
+        ? 'SMS sent'
+        : String(e.status || 'failed');
+  node.innerHTML = `
+    <div class="esc-row"><strong>Recipient</strong>${esc(e.recipient || '(no caregiver phone)')}</div>
+    <div class="esc-row"><strong>Status</strong><span class="pill ${cls}">${esc(label)}</span></div>
+    <div class="esc-row"><strong>Message</strong><div class="esc-message">${esc(e.message || '')}</div></div>`;
+}
+
+function bookingRowHtml(label, b) {
+  return `<div class="notif-row">
+    ${channelBadge('booking')}
+    <span class="notif-role">${esc(label)}</span>
+    <span class="pill ${b.mock ? 'pill-warn' : 'pill-ok'}">${b.mock ? 'MOCK' : 'confirmed'}</span>
+    <span class="notif-recipient">${esc(b.slotIso || b.id || '')}</span>
+  </div>`;
+}
+
+// Multi-channel notification log for the active call (sms / email / slack / bookings).
+function renderNotifications() {
+  const node = $('notifyCard');
+  if (!node) return;
+
+  const rows = state.notifications.map((n) => {
+    const tone =
+      n.status === 'sent' ? 'pill-ok' : n.status === 'mock_sent' ? 'pill-warn' : 'pill-danger';
+    const label = n.status === 'mock_sent' ? 'mock' : prettyStatus(n.status || 'unknown');
+    return `<div class="notif-row">
+      ${channelBadge(n.channel)}
+      <span class="notif-role">${esc(prettyStatus(n.role || '—'))}</span>
+      <span class="notif-recipient">${esc(n.recipient || '—')}</span>
+      <span class="pill ${tone}">${esc(label)}</span>
+    </div>`;
+  });
+
+  const bookings = [
+    state.booking ? bookingRowHtml('Patient reschedule', state.booking) : '',
+    state.followUpBooking ? bookingRowHtml('Nurse callback', state.followUpBooking) : '',
+  ].filter(Boolean);
+
+  const link = state.actionUrl
+    ? `<div class="row-actions" style="margin-top:12px;"><a class="btn btn-primary btn-sm action-link-btn" href="${esc(
+        state.actionUrl
+      )}" target="_blank" rel="noreferrer">Open Nurse Action Page ↗</a></div>`
+    : '';
+
+  if (!rows.length && !bookings.length && !link) {
+    node.innerHTML =
+      '<div class="placeholder"><span class="ph-dot">•</span>No notifications yet — alerts appear here when rules fire.</div>';
+    return;
+  }
+
+  node.innerHTML = rows.join('') + bookings.join('') + link;
+}
+
+// ------------------------------ batch / campaign ------------------------------
+function wireBatch() {
+  $('btnSample').addEventListener('click', () => importBatch({ useSample: true }));
+  $('btnSampleEmpty').addEventListener('click', () => importBatch({ useSample: true }));
+  $('btnQuickSample').addEventListener('click', () => importBatch({ useSample: true }));
+
+  $('csvFile').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await importBatch({ csvText: text, name: file.name.replace(/\.csv$/i, '') });
+    } catch (err) {
+      toast(err.message, 'danger');
+    }
+    e.target.value = '';
+  });
+
+  // Drag & drop onto the dropzone.
+  const drop = $('csvDrop');
+  if (drop) {
+    ['dragenter', 'dragover'].forEach((type) =>
+      drop.addEventListener(type, (e) => {
+        e.preventDefault();
+        drop.classList.add('dragover');
+      })
+    );
+    ['dragleave', 'drop'].forEach((type) =>
+      drop.addEventListener(type, (e) => {
+        e.preventDefault();
+        drop.classList.remove('dragover');
+      })
+    );
+    drop.addEventListener('drop', async (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        await importBatch({ csvText: text, name: file.name.replace(/\.csv$/i, '') });
+      } catch (err) {
+        toast(err.message, 'danger');
+      }
+    });
+  }
+
+  $('btnStartBatch').addEventListener('click', () => startBatch('simulate'));
+  $('btnRealBatch').addEventListener('click', () => startBatch('real'));
+  $('btnPauseBatch').addEventListener('click', pauseBatch);
+  $('btnStopBatch').addEventListener('click', stopBatch);
+  $('btnQuickPause').addEventListener('click', pauseBatch);
+  $('btnQuickStop').addEventListener('click', stopBatch);
+  $('btnExportBatch').addEventListener('click', exportBatch);
+  $('btnTrySingle').addEventListener('click', () => switchTab('simulator'));
+
+  $('batchRows').addEventListener('click', (e) => {
+    const row = e.target.closest('tr[data-call-id]');
+    if (!row) return;
+    openCallModal(row.dataset.callId);
+  });
+}
+
+async function importBatch(payload) {
+  try {
+    toast('Importing CSV…');
+    const data = await api('/api/batches/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    state.batchId = data.batchId;
+    toast(
+      `Imported ${data.total} patient(s)` +
+        (data.skippedCount ? ` · ${data.skippedCount} skipped` : ''),
+      'ok'
+    );
+    await loadBatch();
+    subscribeBatchStream(data.batchId);
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+async function loadBatch() {
+  if (!state.batchId) return;
+  try {
+    state.batch = await api(`/api/batches/${state.batchId}`);
+    renderBatch();
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+function subscribeBatchStream(batchId) {
+  if (state.batchStream) state.batchStream.close();
+  const es = new EventSource(`/api/batches/${batchId}/events`);
+  es.onmessage = (evt) => {
+    let data = null;
+    try {
+      data = JSON.parse(evt.data);
+    } catch {
+      return;
+    }
+    handleBatchEvent(data);
+  };
+  state.batchStream = es;
+}
+
+function handleBatchEvent(ev) {
+  const batch = state.batch;
+  if (!batch || !ev || !ev.type) return;
+
+  if (ev.type === 'batch_started') {
+    batch.status = 'running';
+    renderBatch();
+    toast(`Batch started — ${ev.total} patients`, 'ok');
+    return;
+  }
+
+  if (ev.type === 'batch_row') {
+    const call = (batch.calls || []).find((c) => c.callId === ev.callId);
+    if (!call) {
+      loadBatch();
+      return;
+    }
+    call.status = ev.status;
+    if (ev.result) call.result = ev.result;
+    if (ev.outcome) call.outcome = ev.outcome;
+    if (['completed', 'escalated', 'failed', 'no_answer'].includes(ev.status) && ev.result) {
+      call.summary = ev.result;
+    }
+    renderBatch();
+    return;
+  }
+
+  if (ev.type === 'batch_progress') {
+    batch.completed = ev.completed;
+    batch.escalated = ev.escalated;
+    batch.failed = ev.failed;
+    batch.skipped = ev.skipped;
+    batch.total = ev.total;
+    renderBatch();
+    return;
+  }
+
+  if (ev.type === 'batch_done') {
+    batch.status = ev.status || 'done';
+    batch.completed = ev.completed;
+    batch.escalated = ev.escalated;
+    batch.failed = ev.failed;
+    batch.skipped = ev.skipped;
+    renderBatch();
+    toast(
+      `Batch completed — ${ev.completed} completed, ${ev.escalated} escalated, ${ev.failed} failed`,
+      'ok'
+    );
+    loadBatch(); // pull final summaries
+  }
+}
+
+async function startBatch(mode) {
+  if (!state.batchId) {
+    toast('Load a CSV first', 'warn');
+    return;
+  }
+  try {
+    await api(`/api/batches/${state.batchId}/start`, {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    });
+    toast(mode === 'simulate' ? 'Batch running in simulate mode…' : 'Dialing real calls via Twilio…');
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+async function pauseBatch() {
+  if (!state.batchId) return;
+  try {
+    await api(`/api/batches/${state.batchId}/pause`, { method: 'POST' });
+    toast('Pausing after the current call finishes…');
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+async function stopBatch() {
+  if (!state.batchId) return;
+  try {
+    await api(`/api/batches/${state.batchId}/stop`, { method: 'POST' });
+    toast('Stop requested — no further calls will be dialled.', 'warn');
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+// Client-side CSV export of the campaign queue (no backend needed).
+function exportBatch() {
+  const b = state.batch;
+  if (!b) return;
+  const rows = [
+    ['patient', 'phone', 'scenario', 'status', 'outcome', 'answers', 'redFlags', 'summary'],
+  ];
+  for (const c of b.calls || []) {
+    rows.push([
+      c.patientName,
+      c.phone,
+      c.scenarioKey,
+      c.status,
+      c.outcome || '',
+      (c.answers || []).map((a) => `${a.key}=${a.normalized}`).join('; '),
+      (c.redFlags || []).map((f) => f.reason).join('; '),
+      c.summary || c.result || '',
+    ]);
+  }
+  const csv = rows
+    .map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
+    .join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `nomi-care-${(b.name || 'batch').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  toast('Report exported', 'ok');
+}
+
+function counter(label, value, toneClass) {
+  return `<div class="counter">
+    <div class="counter-label">${esc(label)}</div>
+    <div class="counter-value ${toneClass}">${Number(value || 0)}</div>
+  </div>`;
+}
+
+function batchResultText(call) {
+  if (call.summary) return call.summary;
+  if (call.status === 'skipped_no_consent') return 'Consent not given — not called';
+  if (call.status === 'skipped_unverified') return 'Trial mode: number not in VERIFIED_NUMBERS';
+  if (call.status === 'failed') {
+    return call.outcome === 'import_failed' ? 'Import failed (see audit trail)' : 'Call failed';
+  }
+  if (call.status === 'calling') return 'Dialling / talking…';
+  if (call.status === 'queued') return 'Waiting in queue';
+  return call.outcome || '—';
+}
+
+function matchesSearch(call) {
+  const q = String(state.search || '')
+    .trim()
+    .toLowerCase();
+  if (!q) return true;
+  return [
+    call.patientName,
+    call.phone,
+    call.scenarioKey,
+    scenarioLabel(call.scenarioKey),
+    call.reason,
+    call.summary,
+    call.status,
+    call.outcome,
+  ]
+    .filter(Boolean)
+    .some((v) => String(v).toLowerCase().includes(q));
+}
+
+// Tiny SVG bar sparkline of the campaign counters.
+function batchSparkline(b) {
+  const items = [
+    { label: 'completed', value: b.completed || 0, color: '#10b981' },
+    { label: 'escalated', value: b.escalated || 0, color: '#f59e0b' },
+    { label: 'failed', value: b.failed || 0, color: '#ef4444' },
+    { label: 'skipped', value: b.skipped || 0, color: '#94a3b8' },
+  ];
+  const max = Math.max(1, ...items.map((i) => i.value));
+  const bars = items
+    .map((it, idx) => {
+      const h = Math.round((it.value / max) * 34) + 3;
+      const x = 6 + idx * 26;
+      return `<rect x="${x}" y="${40 - h}" width="14" height="${h}" rx="4" fill="${it.color}" opacity="${
+        it.value ? 1 : 0.22
+      }"></rect>`;
+    })
+    .join('');
+  return `<svg viewBox="0 0 110 46" width="118" height="50" role="img" aria-label="Campaign counters: ${items
+    .map((i) => `${i.label} ${i.value}`)
+    .join(', ')}">${bars}</svg>`;
+}
+
+function renderBatchAlerts(b) {
+  const calls = (b.calls || [])
+    .filter(
+      (c) =>
+        ['escalated', 'completed', 'failed'].includes(c.status) ||
+        c.outcome === 'rescheduled' ||
+        (c.redFlags || []).length
+    )
+    .sort(
+      (x, y) => new Date(y.endedAt || y.createdAt || 0) - new Date(x.endedAt || x.createdAt || 0)
+    )
+    .slice(0, 6);
+
+  if (!calls.length) {
+    return '<div class="placeholder"><span class="ph-dot">•</span>Alerts will appear as calls escalate or complete.</div>';
+  }
+
+  return calls
+    .map((c) => {
+      const tone =
+        c.status === 'escalated' || c.status === 'failed'
+          ? 'ba-danger'
+          : c.outcome === 'rescheduled'
+            ? 'ba-info'
+            : 'ba-ok';
+      const flags = (c.redFlags || []).map((f) => f.reason).join(', ');
+      return `<div class="batch-alert">
+        <span class="ba-dot ${tone}"></span>
+        <span class="ba-name">${esc(c.patientName)}</span>
+        <span class="hint">${esc(flags || prettyStatus(c.outcome || c.status))}</span>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderBatch() {
+  const b = state.batch;
+  const empty = $('batchEmpty');
+  const view = $('batchView');
+  if (!empty || !view) return;
+
+  if (!b) {
+    view.classList.add('hidden');
+    empty.classList.remove('hidden');
+    $('btnExportBatch').disabled = true;
+    $('navBatchBadge').classList.add('hidden');
+    $('topBatchPill').classList.add('hidden');
+    return;
+  }
+
+  empty.classList.add('hidden');
+  view.classList.remove('hidden');
+
+  $('batchName').textContent = b.name || 'Batch';
+  const pill = $('batchStatusPill');
+  pill.textContent = prettyStatus(b.status);
+  pill.className = `pill ${STATUS_PILL[b.status] || 'pill-muted'}`;
+
+  const total = b.total || (b.calls || []).length || 1;
+  const handled = (b.completed || 0) + (b.escalated || 0) + (b.failed || 0) + (b.skipped || 0);
+  $('batchProgress').style.width = `${Math.min(100, Math.round((handled / total) * 100))}%`;
+  $('batchCounters').innerHTML = [
+    counter('Completed', b.completed, 'is-ok'),
+    counter('Escalated', b.escalated, 'is-warn'),
+    counter('Failed', b.failed, 'is-danger'),
+    counter('Skipped', b.skipped, 'is-muted'),
+  ].join('');
+  $('batchMeta').textContent = `${handled}/${total} handled · mode: ${
+    b.mode || 'simulate'
+  } · gap ${b.gapSeconds ?? 3}s between calls · created ${dateTimeOf(b.createdAt)}`;
+
+  const badge = $('navBatchBadge');
+  badge.textContent = String(b.total || (b.calls || []).length || 0);
+  badge.classList.remove('hidden');
+  const topPill = $('topBatchPill');
+  topPill.textContent = `${handled}/${total} calls · ${prettyStatus(b.status)}`;
+  topPill.className = `pill ${STATUS_PILL[b.status] || 'pill-muted'}`;
+  topPill.classList.remove('hidden');
+
+  const calls = b.calls || [];
+  const visible = calls.filter(matchesSearch);
+  $('batchRowCount').textContent = `${visible.length} of ${calls.length} patients`;
+
+  $('batchRows').innerHTML =
+    visible
+      .map((c) => {
+        const cls = STATUS_PILL[c.status] || 'pill-muted';
+        return `<tr data-call-id="${esc(c.callId)}">
+          <td>
+            <div class="cell-person">
+              <span class="avatar">${esc(initialsOf(c.patientName))}</span>
+              <div>
+                <div class="cell-name">${esc(c.patientName)}</div>
+                <div class="cell-sub">${esc(c.reason || '')}</div>
+              </div>
+            </div>
+          </td>
+          <td><span class="tag">${esc(scenarioLabel(c.scenarioKey))}</span><div class="cell-sub">${esc(
+          c.scenarioKey
+        )}</div></td>
+          <td>${esc(c.phone || '—')}<div class="cell-sub">${esc(
+          c.caregiverPhone ? `caregiver ${c.caregiverPhone}` : 'no caregiver'
+        )}</div></td>
+          <td><span class="pill ${cls}">${esc(prettyStatus(c.status))}</span>${
+          c.outcome === 'rescheduled' ? ' <span class="pill pill-info">rescheduled</span>' : ''
+        }</td>
+          <td><div class="cell-summary">${esc(batchResultText(c))}</div></td>
+          <td><button class="btn btn-ghost btn-sm" type="button">Open Chat</button></td>
+        </tr>`;
+      })
+      .join('') ||
+    `<tr><td colspan="6"><div class="empty-block"><strong>No patients match “${esc(
+      state.search
+    )}”</strong><p class="hint">Clear the search to see the full queue.</p></div></td></tr>`;
+
+  const active = calls.find((c) => c.status === 'calling');
+  $('batchActiveCall').innerHTML = active
+    ? `<span class="status-dot"></span><strong>${esc(active.patientName)}</strong>
+       <span class="pill pill-accent">on the line</span>
+       <span class="hint">${esc(scenarioLabel(active.scenarioKey))}</span>`
+    : b.status === 'running'
+      ? '<span class="status-dot"></span><span>Waiting for the next patient…</span>'
+      : `<span class="hint">Queue ${esc(prettyStatus(b.status))} · ${Math.max(
+          0,
+          total - handled
+        )} remaining</span>`;
+
+  $('batchSparkline').innerHTML = batchSparkline(b);
+  $('batchAlertList').innerHTML = renderBatchAlerts(b);
+
+  const queued = calls.some((c) => c.status === 'queued');
+  const running = b.status === 'running';
+  $('btnStartBatch').disabled = running || !queued;
+  $('btnPauseBatch').disabled = !running;
+  $('btnStopBatch').disabled = !running;
+  $('btnQuickPause').disabled = !running;
+  $('btnQuickStop').disabled = !running;
+  $('btnRealBatch').disabled = running || !twilioConnected() || !queued;
+  $('btnExportBatch').disabled = !calls.length;
+}
+
+// ------------------------------ call detail drawer ------------------------------
+function wireModal() {
+  $('modal').addEventListener('click', (e) => {
+    if (e.target.closest('[data-close-modal]')) closeModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('modal').classList.contains('hidden')) closeModal();
+  });
+}
+
+function closeModal() {
+  $('modal').classList.add('hidden');
+}
+
+const MODAL_SKELETON = `
+  <div class="modal-section"><span class="skeleton sk-line w40"></span></div>
+  <div class="modal-section">
+    <span class="skeleton sk-line w60"></span>
+    <span class="skeleton sk-line w80" style="margin-top:10px;"></span>
+  </div>
+  <div class="modal-section">
+    <span class="skeleton sk-line w30"></span>
+    <span class="skeleton sk-line w60" style="margin-top:10px;"></span>
+  </div>
+  <div class="modal-section">
+    <span class="skeleton sk-line w30"></span>
+    <span class="skeleton sk-line w80" style="margin-top:10px;"></span>
+  </div>`;
+
+async function openCallModal(callId) {
+  $('modalTitle').textContent = 'Call detail';
+  $('modalSub').textContent = 'Loading…';
+  $('modalBody').innerHTML = MODAL_SKELETON;
+  $('modal').classList.remove('hidden');
+  try {
+    const call = await api(`/api/calls/${callId}`);
+    renderCallModal(call);
+  } catch (err) {
+    $('modalSub').textContent = '';
+    $('modalBody').innerHTML = `<p class="hint">${esc(err.message)}</p>`;
+  }
+}
+
+function bookingBlock(label, b) {
+  const link = b.link
+    ? `<a href="${esc(b.link)}" target="_blank" rel="noreferrer">${esc(b.link)}</a>`
+    : '—';
+  return `<div class="booking-row">
+    <div>${channelBadge('booking')}<span class="notif-role"> ${esc(label)}</span>
+      <span class="pill ${b.mock ? 'pill-warn' : 'pill-ok'}">${b.mock ? 'MOCK booking' : 'confirmed'}</span></div>
+    <div class="booking-slot">${esc(b.slotIso || '—')}</div>
+    <div class="hint">${esc(b.eventType || '')} · id ${esc(b.id || '—')} · ${link}</div>
+  </div>`;
+}
+
+const modalSection = (title, body) =>
+  `<div class="modal-section"><h4>${esc(title)}</h4>${body}</div>`;
+
+function renderCallModal(call) {
+  const patient = call.patient || {};
+
+  $('modalTitle').textContent = call.patientName || 'Call detail';
+  $('modalSub').innerHTML = `${esc(scenarioLabel(call.scenarioKey))} · <span class="pill ${
+    STATUS_PILL[call.status] || 'pill-muted'
+  }">${esc(prettyStatus(call.status))}</span> · ${esc(dateTimeOf(call.createdAt))}`;
+
+  const answers =
+    (call.answers || [])
+      .map(
+        (a) => `<div class="answer-row">
+          <div>
+            <span class="answer-key">${esc(ANSWER_LABELS[a.key] || a.key)}</span>
+            <span class="answer-raw">“${esc(a.raw || '')}” · conf ${
+          typeof a.confidence === 'number' ? a.confidence.toFixed(2) : '—'
+        }</span>
+          </div>
+          <span class="pill ${answerTone(a.key, a.normalized)}">${esc(a.normalized)}</span>
+        </div>`
+      )
+      .join('') || '<p class="hint">No answers were recorded.</p>';
+
+  const flags =
+    (call.redFlags || [])
+      .map(
+        (f) =>
+          `<div class="flag"><span>⚠ ${esc(f.reason)}</span><span class="pill pill-danger">${esc(
+            f.severity || 'urgent'
+          )}</span></div>`
+      )
+      .join('') || '<div class="flag flag-ok">✓ No red flags</div>';
+
+  const transcript =
+    (call.transcript || [])
+      .map(
+        (t) => `<div class="transcript-line">
+          <span class="transcript-who ${t.speaker === 'nomi' ? 'is-nomi' : ''}">${
+          t.speaker === 'nomi' ? 'Nomi' : 'Patient'
+        }</span>
+          <span>${esc(t.text)}</span>
+          <span class="transcript-ts">${timeOf(t.ts)}</span>
+        </div>`
+      )
+      .join('') || '<p class="hint">No transcript.</p>';
+
+  const escEvents = (call.auditEvents || []).filter(
+    (a) => a.type === 'request_human_escalation'
+  );
+  const escLog = escEvents.length
+    ? escEvents
+        .map(
+          (a) => `<div class="audit-line">
+            <span class="audit-type">SMS → ${esc(a.payload?.recipient || '(no number)')}</span>
+            · ${esc(a.payload?.smsStatus || '')} · ${esc(a.payload?.smsSid || '')}<br/>
+            ${esc(a.payload?.message || '')}
+          </div>`
+        )
+        .join('')
+    : '<p class="hint">No escalation SMS for this call.</p>';
+
+  const audits =
+    (call.auditEvents || [])
+      .map(
+        (a) => `<div class="audit-line">
+          <span class="audit-type">${esc(a.type)}</span> · ${esc(dateTimeOf(a.ts))}<br/>
+          ${esc(JSON.stringify(a.payload ?? {}))}
+        </div>`
+      )
+      .join('') || '<p class="hint">No audit events.</p>';
+
+  const notificationRows =
+    (call.notifications || [])
+      .map((n) => {
+        const tone =
+          n.status === 'sent' ? 'pill-ok' : n.status === 'mock_sent' ? 'pill-warn' : 'pill-danger';
+        const label = n.status === 'mock_sent' ? 'mock (not delivered)' : prettyStatus(n.status);
+        return `<div class="notif-row">
+          ${channelBadge(n.channel)}
+          <span class="notif-role">${esc(prettyStatus(n.role || '—'))}</span>
+          <span class="notif-recipient">${esc(n.recipient || '—')}</span>
+          <span class="pill ${tone}">${esc(label)}</span>
+          ${n.mock ? '<span class="pill pill-muted">MOCK</span>' : ''}
+          <span class="notif-ts">${esc(dateTimeOf(n.ts))}</span>
+        </div>`;
+      })
+      .join('') || '<p class="hint">No notifications were sent for this call.</p>';
+
+  const bookingBlocks = [
+    call.booking ? bookingBlock('Patient reschedule', call.booking) : '',
+    call.followUpBooking ? bookingBlock('Nurse callback', call.followUpBooking) : '',
+  ]
+    .filter(Boolean)
+    .join('');
+
+  const actionRows =
+    (call.actions || [])
+      .map(
+        (a) => `<div class="audit-line"><span class="audit-type">${esc(a.type)}</span> · by ${esc(
+          a.by || 'nurse'
+        )} · ${esc(dateTimeOf(a.ts))}${a.note ? `<br/>${esc(a.note)}` : ''}</div>`
+      )
+      .join('') || '<p class="hint">No human actions recorded yet.</p>';
+
+  const actionLink = call.actionUrl
+    ? `<div class="row-actions" style="margin-top:12px;"><a class="btn btn-primary btn-sm action-link-btn" href="${esc(
+        call.actionUrl
+      )}" target="_blank" rel="noreferrer">Open Nurse Action Page ↗</a></div>`
+    : '';
+
+  $('modalBody').innerHTML = [
+    modalSection(
+      'Overview',
+      `<dl class="kv">
+        <dt>Patient</dt><dd>${esc(call.patientName || '—')} · ${esc(call.phone || '—')}</dd>
+        <dt>Scenario</dt><dd>${esc(scenarioLabel(call.scenarioKey))} <span class="cell-sub">(${esc(
+        call.scenarioKey
+      )})</span></dd>
+        <dt>Reason</dt><dd>${esc(call.reason || '—')}</dd>
+        <dt>Status</dt><dd>${esc(prettyStatus(call.status))}${
+        call.outcome ? ` · outcome ${esc(prettyStatus(call.outcome))}` : ''
+      }</dd>
+        <dt>Nurse status</dt><dd><span class="pill ${
+          NURSE_PILL[call.nurseStatus || 'none'] || 'pill-muted'
+        }">${esc(prettyStatus(call.nurseStatus || 'none'))}</span></dd>
+        <dt>Caregiver</dt><dd>${esc(patient.caregiverPhone || '—')}</dd>
+        <dt>Started</dt><dd>${esc(dateTimeOf(call.startedAt))}</dd>
+        <dt>Ended</dt><dd>${esc(dateTimeOf(call.endedAt))}</dd>
+      </dl>${actionLink}`
+    ),
+    modalSection('Summary', `<p>${esc(call.summary || '—')}</p>`),
+    modalSection('Answers', answers),
+    modalSection('Red flags', flags),
+    modalSection('Notifications (sms · email · slack)', notificationRows),
+    bookingBlocks ? modalSection('Bookings', bookingBlocks) : '',
+    modalSection('Escalation SMS', escLog),
+    modalSection('Actions', actionRows),
+    modalSection('Transcript', transcript),
+    modalSection('Audit trail', audits),
+  ].join('');
+}
+
+// ------------------------------ history ------------------------------
+function wireHistory() {
+  $('btnRefreshHistory').addEventListener('click', loadHistory);
+  $('btnGoSim').addEventListener('click', () => switchTab('simulator'));
+
+  $('historyRows').addEventListener('click', (e) => {
+    const row = e.target.closest('tr[data-call-id]');
+    if (row) openCallModal(row.dataset.callId);
+  });
+
+  $('historyFilters').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    state.historyFilter = chip.dataset.filter || 'all';
+    setHistoryFilterPills();
+    renderHistory();
+  });
+}
+
+function setHistoryFilterPills() {
+  document.querySelectorAll('#historyFilters .chip').forEach((chip) => {
+    chip.classList.toggle('is-active', chip.dataset.filter === state.historyFilter);
+  });
+}
+
+function filterHistory() {
+  const filter = state.historyFilter;
+  return (state.history || []).filter((c) => {
+    if (!matchesSearch(c)) return false;
+    if (filter === 'all') return true;
+    if (filter === 'escalated') return c.status === 'escalated';
+    if (filter === 'rescheduled') return c.outcome === 'rescheduled';
+    if (filter === 'completed') return c.status === 'completed' && c.outcome !== 'rescheduled';
+    if (filter === 'skipped') {
+      return (
+        String(c.status || '').startsWith('skipped') ||
+        c.status === 'failed' ||
+        c.status === 'no_answer'
+      );
+    }
+    return true;
+  });
+}
+
+async function loadHistory() {
+  const skeleton = $('historySkeleton');
+  if (skeleton && !state.historyLoaded) skeleton.classList.remove('hidden');
+  try {
+    state.history = await api('/api/calls');
+    state.historyLoaded = true;
+  } catch (err) {
+    if (skeleton) skeleton.classList.add('hidden');
+    $('historyRows').innerHTML = `<tr><td colspan="7" class="hint">${esc(err.message)}</td></tr>`;
+    return;
+  }
+  renderHistory();
+}
+
+function renderHistory() {
+  const tbody = $('historyRows');
+  if (!tbody) return;
+  const skeleton = $('historySkeleton');
+  const empty = $('historyEmpty');
+  if (skeleton) skeleton.classList.add('hidden');
+
+  const all = state.history || [];
+  const rows = filterHistory();
+
+  const count = $('historyCount');
+  if (count) {
+    count.textContent = all.length
+      ? `${rows.length} of ${all.length} calls${
+          state.historyFilter !== 'all' ? ` · ${state.historyFilter}` : ''
+        }`
+      : 'No calls yet';
+  }
+
+  if (!rows.length) {
+    tbody.innerHTML = '';
+    if (empty) empty.classList.remove('hidden');
+    return;
+  }
+  if (empty) empty.classList.add('hidden');
+
+  tbody.innerHTML = rows
+    .map((c) => {
+      const flags = (c.redFlags || []).length;
+      return `<tr data-call-id="${esc(c.callId)}">
+        <td>
+          <div class="cell-person">
+            <span class="avatar">${esc(initialsOf(c.patientName))}</span>
+            <div>
+              <div class="cell-name">${esc(c.patientName)}</div>
+              <div class="cell-sub">${esc(c.phone || '')}</div>
+            </div>
+          </div>
+        </td>
+        <td><span class="tag">${esc(scenarioLabel(c.scenarioKey))}</span></td>
+        <td><span class="pill ${STATUS_PILL[c.status] || 'pill-muted'}">${esc(
+        prettyStatus(c.status)
+      )}</span>${
+        c.outcome === 'rescheduled' ? ' <span class="pill pill-info">rescheduled</span>' : ''
+      }</td>
+        <td>${
+          flags
+            ? `<span class="pill pill-danger">${flags} flag${flags > 1 ? 's' : ''}</span>`
+            : '<span class="pill pill-ok">0</span>'
+        }</td>
+        <td><div class="cell-summary">${esc(c.summary || '—')}</div></td>
+        <td class="cell-sub">${esc(dateTimeOf(c.createdAt))}</td>
+        <td><button class="btn btn-ghost btn-sm" type="button">View Details</button></td>
+      </tr>`;
+    })
+    .join('');
+}
+
+// ------------------------------ init ------------------------------
+async function init() {
+  wireShell();
+  wireSimulator();
+  wireBatch();
+  wireHistory();
+  wireModal();
+  wirePresets();
+  initVoice();
+  wireVoice();
+  wireTestSay();
+
+  renderAnswers();
+  renderLatency();
+  renderTools();
+  renderFlags();
+  renderNotifications();
+  renderBatch();
+  dockVoiceBar();
+  updateHeroTags();
+
+  await loadHealth();
+  await loadScenarios();
+  await loadVoiceStatus();
+  await loadHistory();
+
+  setHistoryFilterPills();
+  renderHero();
+}
+
+init();
+
+
+
+
+
+
+
+
+
+

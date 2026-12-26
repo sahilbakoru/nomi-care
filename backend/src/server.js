@@ -1,17 +1,51 @@
 import express from 'express';
-import { config, logConfigSummary } from './config.js';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  config,
+  logConfigSummary,
+  isTwilioConfigured,
+  isDeepSeekConfigured,
+} from './config.js';
 import { connectDB } from './db.js';
 import { seedScenarios } from './scenarios/index.js';
 import { Scenario } from './models/Scenario.js';
 import { callsRouter } from './callsRouter.js';
+import { simulatorRouter } from './simulatorRouter.js';
+import { batchesRouter } from './batchesRouter.js';
+import { sseRouter } from './sseRouter.js';
+import { actionRouter } from './actionRouter.js';
+import { attachWebSocketServer } from './wsServer.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const publicDir = path.resolve(__dirname, '../../public');
 
 const app = express();
-app.use(express.json());
-app.use(express.urlencoded({ extended: false })); // <-- needed for Twilio webhooks
-app.use(callsRouter);                             // <-- mount Twilio + call routes
+
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: false }));
+// CSV uploads may be posted as raw text/csv (no JSON wrapper).
+app.use(express.text({ type: ['text/csv', 'text/plain'], limit: '2mb' }));
+
+app.use(express.static(publicDir));
+
+app.get('/', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, ts: new Date().toISOString() });
+  res.json({
+    ok: true,
+    ts: new Date().toISOString(),
+    twilioConfigured: isTwilioConfigured(),
+    twilioTrialMode: config.twilio.trialMode,
+    deepseekConfigured: isDeepSeekConfigured(),
+    simulatorReady: true,
+    channels: {
+      email: config.emailEnabled,
+      slack: config.slackEnabled,
+      calcom: config.calcomEnabled,
+    },
+  });
 });
 
 app.get('/api/scenarios', async (_req, res) => {
@@ -23,12 +57,34 @@ app.get('/api/scenarios', async (_req, res) => {
   }
 });
 
+app.use(callsRouter);
+app.use(simulatorRouter);
+app.use(batchesRouter);
+app.use(actionRouter);
+app.use(sseRouter);
+
+app.use((err, _req, res, _next) => {
+  console.error('[express] unhandled error:', err.message);
+  res.status(500).json({ ok: false, error: err.message });
+});
+
 async function main() {
   logConfigSummary();
   await connectDB();
   await seedScenarios();
-  app.listen(config.port, () => {
+
+  const server = http.createServer(app);
+  attachWebSocketServer(server, app);
+
+  server.listen(config.port, () => {
     console.log(`[server] listening on http://localhost:${config.port}`);
+    console.log(
+      `[server] Twilio: ${
+        isTwilioConfigured()
+          ? 'connected (real calls available)'
+          : 'not configured (simulator + mock SMS)'
+      }`
+    );
   });
 }
 

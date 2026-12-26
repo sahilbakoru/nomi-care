@@ -1,0 +1,5 @@
+name,phone,scenario,reason,caregiver_name,caregiver_phone,language,consent
+Rakesh Kumar,+919800000001,post_surgery,hernia surgery yesterday,Priya,+919800000002,en-IN,yes
+Meera Nair,+919800000003,post_surgery,knee replacement 2 days ago,,,en-IN,yes
+Anita Rao,+919800000004,clinic_prep,blood test tomorrow 9am,,,en-IN,yes
+Mr. Sharma,+919800000005,caregiver_checkin,lives alone daily check,Vikram,+919800000006,hi-IN,yes

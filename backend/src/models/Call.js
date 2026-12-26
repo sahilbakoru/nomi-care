@@ -40,6 +40,49 @@ const auditSchema = new Schema(
   { _id: false }
 );
 
+// One outbound notification (sms / email / slack) produced by escalation routing.
+const notificationSchema = new Schema(
+  {
+    channel: { type: String, enum: ['sms', 'email', 'slack'], required: true },
+    role: { type: String, default: '' },
+    recipient: { type: String, default: '' },
+    status: { type: String, default: '' },
+    id: { type: String, default: '' },
+    error: { type: String, default: '' },
+    mock: { type: Boolean, default: false },
+    ts: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+// Actions taken by a human (nurse) on the review page.
+const actionSchema = new Schema(
+  {
+    type: {
+      type: String,
+      enum: ['acknowledge', 'resolve', 'schedule_callback', 'book_reschedule'],
+      required: true,
+    },
+    by: { type: String, default: 'nurse' },
+    note: { type: String, default: '' },
+    ts: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+// Cal.com booking (reschedule for the patient, or a nurse follow-up call).
+const bookingSchema = new Schema(
+  {
+    id: { type: String, default: '' },
+    slotIso: { type: String, default: '' },
+    eventType: { type: String, default: '' },
+    link: { type: String, default: '' },
+    mock: { type: Boolean, default: false },
+    ts: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const callSchema = new Schema({
   batchId: { type: Types.ObjectId, ref: 'Batch', default: null },
   twilioCallSid: { type: String, default: '' },
@@ -71,6 +114,16 @@ const callSchema = new Schema({
   answers: { type: [answerSchema], default: [] },
   redFlags: { type: [redFlagSchema], default: [] },
   auditEvents: { type: [auditSchema], default: [] },
+  // --- post-call workflow ---
+  nurseStatus: {
+    type: String,
+    enum: ['none', 'escalated', 'in_review', 'resolved', 'follow_up_scheduled'],
+    default: 'none',
+  },
+  notifications: { type: [notificationSchema], default: [] },
+  actions: { type: [actionSchema], default: [] },
+  booking: { type: bookingSchema, default: null },
+  followUpBooking: { type: bookingSchema, default: null },
   createdAt: { type: Date, default: Date.now },
 });
 

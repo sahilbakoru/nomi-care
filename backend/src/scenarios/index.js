@@ -14,7 +14,7 @@ const SCENARIOS = [
       {
         key: 'fever',
         operator: 'in',
-        values: ['yes', 'mild'],
+        values: ['yes', 'mild', 'moderate', 'severe'],
         severity: 'urgent',
         reason: 'Fever reported',
       },
@@ -95,7 +95,7 @@ export async function seedScenarios() {
     await Scenario.findOneAndUpdate(
       { key: s.key },
       { $set: s },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
   }
   console.log(`[seed] scenarios upserted: ${SCENARIOS.length}`);

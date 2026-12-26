@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nomi Care — Clinical Voice AI</title>
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <!-- ============================ SIDEBAR ============================ -->
+      <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+        <div class="side-brand">
+          <span class="brand-tile">
+            <img
+              src="/logo.png"
+              alt=""
+              class="brand-img"
+              onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"
+            />
+            <span class="brand-fallback" style="display: none" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3.2v2" />
+                <rect x="5" y="5.6" width="14" height="11" rx="4.2" />
+                <path d="M9.6 10.8h.01M14.4 10.8h.01M9.6 13.9c1.5 1.2 3.4 1.2 4.9 0" />
+                <path d="M5 19.4c2 1 4.6 1.5 7 1.5s5-.5 7-1.5" />
+              </svg>
+            </span>
+          </span>
+          <span class="brand-text">
+            <strong>Nomi Care</strong>
+            <small>Clinical Voice AI</small>
+          </span>
+        </div>
+
+        <nav class="nav" id="nav">
+          <p class="nav-label">Workspace</p>
+          <button class="nav-item tab is-active" data-tab="simulator" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 8-4-16-3 8H2" /></svg>
+            <span>Live Simulator</span>
+          </button>
+          <button class="nav-item tab" data-tab="batch" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" /></svg>
+            <span>Today's List</span>
+            <em class="nav-badge hidden" id="navBatchBadge">0</em>
+          </button>
+          <button class="nav-item tab" data-tab="history" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7.5V12l3 2" /></svg>
+            <span>Call History</span>
+          </button>
+          <p class="nav-label">Governance</p>
+          <button class="nav-item" id="navAudit" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.4-2.9 7.4-7 9-4.1-1.6-7-4.6-7-9V6l7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
+            <span>Safety &amp; Audit</span>
+          </button>
+        </nav>
+
+        <div class="side-status">
+          <div class="side-status-row">
+            <span class="status-dot"></span>
+            <span class="side-status-title">System Online</span>
+          </div>
+          <div class="side-status-row">
+            <span id="modePill" class="pill pill-ok">Simulator Ready</span>
+          </div>
+          <div class="side-status-meta">Last updated <span id="sideUpdated">—</span></div>
+        </div>
+      </aside>
+      <div class="scrim" id="sidebarScrim"></div>
+
+      <!-- ============================ MAIN ============================ -->
+      <div class="main">
+        <header class="topbar">
+          <button class="icon-btn menu-btn" id="btnMenu" type="button" aria-label="Open navigation">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          </button>
+
+          <div class="topbar-title">
+            <span class="crumb" id="pageCrumb">Workspace / Live Simulator</span>
+            <h1 id="pageTitle">Live Simulator</h1>
+          </div>
+
+          <div class="topbar-right">
+            <label class="search">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.4-3.4" /></svg>
+              <input id="globalSearch" type="search" placeholder="Search patients, scenarios, summaries…" autocomplete="off" />
+            </label>
+            <span id="topCallPill" class="pill pill-muted">No active call</span>
+            <span id="topBatchPill" class="pill pill-muted hidden">No batch</span>
+            <span id="twilioPillTop" class="pill pill-ok">Simulator Ready</span>
+            <div class="profile" title="Demo clinic identity">
+              <span class="avatar">AS</span>
+              <span class="profile-text"><strong>Dr. Aryan S.</strong><small>Apollo Clinic</small></span>
+            </div>
+          </div>
+        </header>
+
+        <main class="content">
+          <!-- ======================= VIEW 1: LIVE SIMULATOR ======================= -->
+          <section id="tab-simulator" class="panel is-active">
+            <!-- ---------- empty state ---------- -->
+            <div id="simEmpty">
+              <div class="card hero-welcome">
+                <div class="hero-copy">
+                  <span class="eyebrow">Ready when you are</span>
+                  <h2>What should Nomi check today?</h2>
+                  <p>
+                    Start a live AI care call in text or voice, or load a patient list and let Nomi work
+                    through it. Deterministic rules — never the model — decide what gets escalated.
+                  </p>
+                </div>
+                <div class="hero-art">
+                  <img
+                    id="heroLogo"
+                    src="/logo.png"
+                    alt="Nomi Care"
+                    onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"
+                  />
+                  <span class="hero-logo-fallback" style="display: none" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="76" height="76" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 3.2v2" />
+                      <rect x="5" y="5.6" width="14" height="11" rx="4.2" />
+                      <path d="M9.6 10.8h.01M14.4 10.8h.01M9.6 13.9c1.5 1.2 3.4 1.2 4.9 0" />
+                      <path d="M2.6 12.4v2.4a1.6 1.6 0 0 0 3.2 0v-1.2" />
+                      <path d="M21.4 12.4v2.4a1.6 1.6 0 0 1-3.2 0v-1.2" />
+                    </svg>
+                  </span>
+                </div>
+              </div>
+
+              <div class="section-head">
+                <h3>Quick start</h3>
+                <span class="hint">Pick a demo patient — Nomi greets them and asks the first question</span>
+              </div>
+
+              <div class="preset-grid" id="presetSkeletons">
+                <div class="preset-card skeleton-card"><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w40"></span><span class="skeleton sk-line w80"></span></div>
+                <div class="preset-card skeleton-card"><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w40"></span><span class="skeleton sk-line w80"></span></div>
+                <div class="preset-card skeleton-card"><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w40"></span><span class="skeleton sk-line w80"></span></div>
+                <div class="preset-card skeleton-card"><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w40"></span><span class="skeleton sk-line w80"></span></div>
+              </div>
+
+              <div class="preset-grid hidden" id="presetGrid">
+                <button class="preset-card" data-preset="rakesh" type="button">
+                  <span class="preset-icon tone-danger" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z" /></svg>
+                  </span>
+                  <strong>Post-Surgery · Fever red flag</strong>
+                  <span class="preset-meta">Rakesh Kumar · Hinglish · hernia surgery yesterday</span>
+                  <span class="preset-cta">Start call →</span>
+                </button>
+                <button class="preset-card" data-preset="meera" type="button">
+                  <span class="preset-icon tone-success" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1Z" /><path d="m9 12 2 2 4-4" /></svg>
+                  </span>
+                  <strong>Post-Surgery · Clean recovery</strong>
+                  <span class="preset-meta">Meera Nair · English · knee replacement 2 days ago</span>
+                  <span class="preset-cta">Start call →</span>
+                </button>
+                <button class="preset-card" data-preset="anita" type="button">
+                  <span class="preset-icon tone-warn" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5" /><path d="M16 2v4M8 2v4M3 10h5" /><path d="M17.5 17.5 16 16.3V14" /><circle cx="16" cy="16" r="6" /></svg>
+                  </span>
+                  <strong>Clinic Prep · Fasting reschedule</strong>
+                  <span class="preset-meta">Anita Rao · offers Cal.com slots and books</span>
+                  <span class="preset-cta">Start call →</span>
+                </button>
+                <button class="preset-card" data-preset="sharma" type="button">
+                  <span class="preset-icon tone-info" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></svg>
+                  </span>
+                  <strong>Caregiver · Dizzy check-in</strong>
+                  <span class="preset-meta">Mr. Sharma · meds + steadiness · Hindi</span>
+                  <span class="preset-cta">Start call →</span>
+                </button>
+              </div>
+
+              <div class="card setup-card">
+                <div class="card-head">
+                  <h3>Call setup</h3>
+                  <span class="hint">No Twilio number required — runs in the simulator</span>
+                </div>
+                <div class="card-body">
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="simScenario">Scenario</label>
+                      <select id="simScenario">
+                        <option value="post_surgery">Post-Surgery Red-Flag Caller</option>
+                        <option value="clinic_prep">Clinic Prep Checker</option>
+                        <option value="caregiver_checkin">Caregiver Check-In</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="simName">Patient name</label>
+                      <input id="simName" type="text" value="Rakesh Kumar" />
+                    </div>
+                    <div class="field">
+                      <label for="simCaregiver">Caregiver phone (optional)</label>
+                      <input id="simCaregiver" type="text" value="+919800000002" placeholder="+91…" />
+                    </div>
+                    <div class="field field-wide">
+                      <label for="simReason">Reason</label>
+                      <input id="simReason" type="text" value="hernia surgery yesterday" />
+                    </div>
+                  </div>
+
+                  <div class="setup-actions">
+                    <button id="btnStartCall" class="btn btn-primary btn-lg" type="button">Start New Call</button>
+                    <span class="hint">Tip: switch to <strong>Voice Mode</strong> below to hear Nomi speak and reply by mic.</span>
+                  </div>
+
+                  <div id="voiceHostEmpty" class="voice-host">
+                    <div id="voiceBar" class="voice-bar">
+                      <div class="voice-row">
+                        <div class="segmented" id="modeToggle" role="tablist" aria-label="Simulator mode">
+                          <button type="button" class="seg-btn is-active" data-mode="text" role="tab" aria-selected="true">Text Mode</button>
+                          <button type="button" class="seg-btn" data-mode="voice" role="tab" aria-selected="false">Voice Mode</button>
+                        </div>
+                        <div class="voice-field">
+                          <label for="voiceLang">Language</label>
+                          <select id="voiceLang">
+                            <option value="en-IN" selected>English (India) en-IN</option>
+                            <option value="hi-IN">Hindi hi-IN</option>
+                          </select>
+                        </div>
+                        <div class="voice-field">
+                          <label for="voiceName">Voice</label>
+                          <select id="voiceName">
+                            <option value="">Default system voice</option>
+                          </select>
+                        </div>
+                        <div class="voice-field">
+                          <label for="voiceRate">Rate <span id="voiceRateLabel">0.95</span></label>
+                          <input id="voiceRate" type="range" min="0.85" max="1.10" step="0.05" value="0.95" />
+                        </div>
+                        <div class="voice-field voice-field-action">
+                          <button id="btnTestSay" class="btn btn-ghost btn-sm" type="button" disabled title="Twilio not configured">Test Say (Twilio)</button>
+                        </div>
+                      </div>
+                      <div class="voice-status-row">
+                        <span id="voiceSupportPill" class="pill pill-muted">Browser Voice: checking…</span>
+                        <span id="voiceStatePill" class="pill pill-muted">Idle</span>
+                        <span id="voiceHint" class="hint"></span>
+                      </div>
+                      <div id="testSayRow" class="row-actions test-say-row hidden">
+                        <input id="testSayPhone" type="tel" placeholder="+91… phone for the Twilio test call" />
+                        <input id="testSayMsg" type="text" placeholder="Hi, this is Nomi. This is a test call. Goodbye." />
+                        <button id="btnTestSayGo" class="btn btn-primary btn-sm" type="button">Call &amp; Say</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="steps">
+                <div class="step">
+                  <span class="step-num">1</span>
+                  <div><strong>Configure or load a list</strong><p>Pick a scenario, or import a CSV with consent.</p></div>
+                </div>
+                <div class="step">
+                  <span class="step-num">2</span>
+                  <div><strong>Nomi calls or chats</strong><p>Hinglish-enabled voice or text, one question at a time.</p></div>
+                </div>
+                <div class="step">
+                  <span class="step-num">3</span>
+                  <div><strong>Rules route the alert</strong><p>SMS · Email · Slack · Cal.com reschedule, then nurse review.</p></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ---------- active call ---------- -->
+            <div id="simView" class="hidden">
+              <div class="card live-hero" id="liveHero">
+                <div class="live-left">
+                  <span class="avatar avatar-lg" id="liveAvatar">RK</span>
+                  <div class="live-meta">
+                    <div class="live-name-row">
+                      <h2 id="liveName">Patient</h2>
+                      <span id="callStatusPill" class="pill pill-info">in_progress</span>
+                    </div>
+                    <div class="live-tags">
+                      <span class="tag" id="liveScenarioTag">Scenario</span>
+                      <span class="tag" id="liveReasonTag">—</span>
+                      <span class="tag tag-muted" id="liveCaregiverTag">caregiver —</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="live-center">
+                  <div class="waveform" id="waveform" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+                  <div class="live-timer-row">
+                    <span class="timer" id="callTimer">00:00</span>
+                    <span class="live-status-sub" id="liveStatusSub">Call in progress</span>
+                  </div>
+                </div>
+
+                <div class="live-right">
+                  <div class="live-actions">
+                    <button id="btnEndCall" class="btn btn-dark" type="button">End &amp; Close Call</button>
+                    <button id="btnHeroNewCall" class="btn btn-ghost" type="button">New Call</button>
+                  </div>
+                  <div id="voiceHostLive" class="voice-host"></div>
+                </div>
+              </div>
+
+              <div class="grid-main">
+                <div class="col-main">
+                  <div class="card chat-card" id="chatCard">
+                    <div class="card-head">
+                      <h3>Conversation</h3>
+                      <span class="hint" id="chatHint">Live transcript</span>
+                    </div>
+                    <div id="chatLog" class="chat-log"></div>
+                    <form id="chatForm" class="chat-form" autocomplete="off">
+                      <input id="chatInput" type="text" placeholder="Type what the patient says (English / Hindi / Hinglish)…" />
+                      <button id="sendBtn" type="submit" class="btn btn-primary">Send</button>
+                    </form>
+
+                    <div id="voiceControls" class="voice-controls hidden">
+                      <button id="btnInterrupt" class="btn btn-danger hidden" type="button" title="Interrupt Nomi (Esc)">Stop Speaking</button>
+                      <button id="btnListen" class="btn btn-primary" type="button">🎙 Listen</button>
+                      <button id="btnSpeakAgain" class="btn btn-ghost" type="button">🔊 Speak Again</button>
+                      <a href="#" id="linkTextFallback" class="voice-link">Text fallback</a>
+                      <span id="voiceFooterState" class="hint voice-footer-state"></span>
+                    </div>
+
+                    <div id="callFooter" class="call-footer hidden">
+                      <div class="call-footer-head">
+                        <span id="cfStatusPill" class="pill pill-muted">completed</span>
+                        <span class="hint">Call closed — transcript saved to history</span>
+                      </div>
+                      <div id="summaryBar" class="summary-bar"></div>
+                      <div class="call-footer-actions">
+                        <button id="cfNewCall" class="btn btn-primary" type="button">Start New Call</button>
+                        <a id="cfActionLink" class="btn btn-ghost action-link-btn hidden" href="#" target="_blank" rel="noreferrer">Open Nurse Action Page</a>
+                        <button id="cfAudit" class="btn btn-ghost" type="button">View Audit Trail</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-head"><h3>Latency</h3><span class="hint">browser-measured round trip</span></div>
+                    <div id="latencyCard" class="card-body"></div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-head"><h3>Brain activity</h3><span class="hint">tool calls</span></div>
+                    <div id="toolsCard" class="card-body"></div>
+                  </div>
+                </div>
+
+                <div class="col-side">
+                  <div class="card">
+                    <div class="card-head"><h3>Extracted answers</h3><span class="hint">LLM + rules</span></div>
+                    <div id="answersCard" class="card-body"></div>
+                  </div>
+
+                  <div class="card" id="flagsCardWrap">
+                    <div class="card-head"><h3>Clinical alert</h3><span class="hint">red-flag rules</span></div>
+                    <div id="flagsCard" class="card-body"></div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-head"><h3>Notifications &amp; escalation</h3><span class="hint">sms · email · slack</span></div>
+                    <div class="card-body">
+                      <div id="notifyCard"></div>
+                      <div id="escCard" class="esc-block"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======================= VIEW 2: TODAY'S LIST (BATCH) ======================= -->
+          <section id="tab-batch" class="panel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3 id="batchTitle">Today's Care List</h3>
+                  <span class="hint">Campaign queue · sequential dialling with a 3s gap between calls</span>
+                </div>
+                <div class="row-actions">
+                  <button id="btnSample" class="btn btn-ghost" type="button">Load Sample CSV</button>
+                  <label class="btn btn-ghost" for="csvFile">Upload CSV</label>
+                  <input id="csvFile" type="file" accept=".csv,text/csv" class="hidden-input" />
+                  <button id="btnExportBatch" class="btn btn-ghost" type="button" disabled>Export Report</button>
+                  <button id="btnStartBatch" class="btn btn-primary" type="button" disabled>Start Batch (Simulate)</button>
+                  <button id="btnRealBatch" class="btn btn-dark" type="button" disabled>Start Real Calls (Twilio)</button>
+                  <button id="btnPauseBatch" class="btn btn-ghost" type="button" disabled>Pause</button>
+                  <button id="btnStopBatch" class="btn btn-ghost" type="button" disabled>Stop</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <p class="hint" id="twilioHint"></p>
+              </div>
+            </div>
+
+            <div id="batchEmpty">
+              <div class="card">
+                <div class="card-body">
+                  <label class="dropzone" id="csvDrop" for="csvFile">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L8 8m4-4 4 4" /><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+                    <strong>Drop a CSV here or click to upload</strong>
+                    <span class="hint">Columns: <code>name, phone, scenario, reason, caregiver_name, caregiver_phone, language, consent</code></span>
+                  </label>
+                  <div class="drop-actions">
+                    <button id="btnSampleEmpty" class="btn btn-primary" type="button">Load Sample CSV (4 demo patients)</button>
+                    <span class="hint">Consent must be <code>yes</code>, otherwise the row is skipped and never dialled.</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h3>What a file looks like</h3><span class="hint">example rows</span></div>
+                <div class="table-wrap">
+                  <table class="table table-preview">
+                    <thead>
+                      <tr><th>name</th><th>phone</th><th>scenario</th><th>reason</th><th>caregiver</th><th>language</th><th>consent</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr><td>Rakesh Kumar</td><td>+919800000001</td><td><code>post_surgery</code></td><td>hernia surgery yesterday</td><td>+919800000002</td><td>en-IN</td><td><span class="pill pill-ok">yes</span></td></tr>
+                      <tr><td>Anita Rao</td><td>+919800000004</td><td><code>clinic_prep</code></td><td>blood test tomorrow 9am</td><td>—</td><td>en-IN</td><td><span class="pill pill-ok">yes</span></td></tr>
+                      <tr><td>Mr. Sharma</td><td>+919800000005</td><td><code>caregiver_checkin</code></td><td>lives alone daily check</td><td>+919800000006</td><td>hi-IN</td><td><span class="pill pill-ok">yes</span></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div id="batchView" class="hidden">
+              <div class="card campaign-hero">
+                <div class="card-head">
+                  <div>
+                    <h3 id="batchName">Batch</h3>
+                    <div class="hint" id="batchMeta"></div>
+                  </div>
+                  <span id="batchStatusPill" class="pill pill-muted">idle</span>
+                </div>
+                <div class="card-body">
+                  <div class="progress"><div id="batchProgress" class="progress-bar" style="width: 0%"></div></div>
+                  <div id="batchCounters" class="counters"></div>
+                  <div class="campaign-lower">
+                    <div class="active-call" id="batchActiveCall"></div>
+                    <div class="sparkline-wrap" id="batchSparkline"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid-main">
+                <div class="col-main">
+                  <div class="card">
+                    <div class="card-head"><h3>Patient queue</h3><span class="hint" id="batchRowCount"></span></div>
+                    <div class="table-wrap">
+                      <table class="table">
+                        <thead>
+                          <tr><th>Patient</th><th>Scenario</th><th>Phone</th><th>Status</th><th>Result</th><th></th></tr>
+                        </thead>
+                        <tbody id="batchRows"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="col-side">
+                  <div class="card">
+                    <div class="card-head"><h3>Quick actions</h3></div>
+                    <div class="card-body">
+                      <div class="quick-actions">
+                        <button id="btnQuickSample" class="btn btn-ghost" type="button">New batch from sample</button>
+                        <button id="btnQuickPause" class="btn btn-ghost" type="button">Pause after current call</button>
+                        <button id="btnQuickStop" class="btn btn-ghost" type="button">Stop queue</button>
+                        <button id="btnTrySingle" class="btn btn-primary" type="button">Go to Live Simulator</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-head"><h3>Recent alerts</h3><span class="hint">live</span></div>
+                    <div class="card-body" id="batchAlertList"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======================= VIEW 3: CALL HISTORY ======================= -->
+          <section id="tab-history" class="panel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Call history</h3>
+                  <span class="hint" id="historyCount">—</span>
+                </div>
+                <div class="row-actions">
+                  <label class="search search-inline">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.4-3.4" /></svg>
+                    <input id="historySearch" type="search" placeholder="Filter by patient, scenario, summary…" autocomplete="off" />
+                  </label>
+                  <button id="btnRefreshHistory" class="btn btn-ghost" type="button">Refresh</button>
+                </div>
+              </div>
+
+              <div class="filter-row" id="historyFilters">
+                <button class="chip is-active" data-filter="all" type="button">All</button>
+                <button class="chip" data-filter="escalated" type="button">Escalated</button>
+                <button class="chip" data-filter="completed" type="button">Completed</button>
+                <button class="chip" data-filter="rescheduled" type="button">Rescheduled</button>
+                <button class="chip" data-filter="skipped" type="button">Skipped</button>
+              </div>
+
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>Patient</th>
+                      <th>Scenario</th>
+                      <th>Status</th>
+                      <th>Red flags</th>
+                      <th>Summary</th>
+                      <th>When</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="historyRows"></tbody>
+                </table>
+
+                <div id="historySkeleton" class="skeleton-rows hidden">
+                  <div class="skeleton-row"><span class="skeleton sk-dot"></span><span class="skeleton sk-line w30"></span><span class="skeleton sk-line w20"></span><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w10"></span></div>
+                  <div class="skeleton-row"><span class="skeleton sk-dot"></span><span class="skeleton sk-line w30"></span><span class="skeleton sk-line w20"></span><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w10"></span></div>
+                  <div class="skeleton-row"><span class="skeleton sk-dot"></span><span class="skeleton sk-line w30"></span><span class="skeleton sk-line w20"></span><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w10"></span></div>
+                  <div class="skeleton-row"><span class="skeleton sk-dot"></span><span class="skeleton sk-line w30"></span><span class="skeleton sk-line w20"></span><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w10"></span></div>
+                </div>
+
+                <div id="historyEmpty" class="empty-block hidden">
+                  <div class="empty-icon">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h7A2.5 2.5 0 0 1 16 6.5V16a2.5 2.5 0 0 0 2.5 2.5H8A4 4 0 0 1 4 14.5v-8Z" /><path d="M20 8v6.5a4 4 0 0 1-4 4" /></svg>
+                  </div>
+                  <strong>No calls match this view</strong>
+                  <p class="hint">Run a call in the Live Simulator, or clear the filters to see everything.</p>
+                  <button id="btnGoSim" class="btn btn-primary" type="button">Open Live Simulator</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- ============================ CALL DETAIL DRAWER ============================ -->
+    <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop" data-close-modal></div>
+      <aside class="modal-card" role="document">
+        <div class="modal-head">
+          <div>
+            <h3 id="modalTitle">Call detail</h3>
+            <div id="modalSub" class="hint"></div>
+          </div>
+          <button class="icon-btn" data-close-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="modalBody" class="modal-body"></div>
+      </aside>
+    </div>
+
+    <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
+

@@ -8,6 +8,11 @@ const notifiedSchema = new Schema(
     phone: { type: String, default: '' },
     smsSid: { type: String, default: '' },
     status: { type: String, default: '' },
+    // channel: sms | email | slack ; recipient holds the email / webhook for
+    // non-SMS channels (phone stays populated for SMS only).
+    channel: { type: String, default: 'sms' },
+    recipient: { type: String, default: '' },
+    mock: { type: Boolean, default: false },
     ts: { type: Date, default: Date.now },
   },
   { _id: false }
