@@ -47,6 +47,9 @@ const state = {
   history: [],
   historyFilter: 'all',
   historyLoaded: false,
+  // cross-call patient memory (Live Simulator badge)
+  callMemory: { used: false, priorCallCount: 0, summary: '' },
+  patientMemory: null,
 };
 
 const ANSWER_LABELS = {
@@ -400,6 +403,7 @@ function wireSimulator() {
   $('btnHeroNewCall').addEventListener('click', startCall);
   $('cfNewCall').addEventListener('click', startCall);
   $('btnEndCall').addEventListener('click', endCall);
+  if ($('btnMemoryDemo')) $('btnMemoryDemo').addEventListener('click', runMemoryDemo);
   $('cfAudit').addEventListener('click', () => {
     if (state.callId) openCallModal(state.callId);
   });
@@ -482,12 +486,15 @@ function resetSimState() {
   state.lastNomiReply = '';
   state.lastLatencies = [];
   state.callStartedAt = null;
+  state.callMemory = { used: false, priorCallCount: 0, summary: '' };
+  state.patientMemory = null;
   $('summaryBar').innerHTML = '';
   $('chatLog').innerHTML = '';
   $('chatInput').value = '';
   $('callTimer').textContent = '00:00';
   renderLatency();
   renderVoiceControls();
+  renderMemory();
   dockVoiceBar();
 }
 
@@ -524,6 +531,14 @@ async function startCall() {
       caregiverPhone: payload.caregiverPhone,
     };
 
+    // Cross-call memory: does Nomi already know this patient?
+    state.callMemory = {
+      used: Boolean(data.memory?.used ?? data.call?.memoryUsed),
+      priorCallCount: Number(data.memory?.priorCallCount ?? data.call?.patientPriorCallCount ?? 0),
+      summary: data.memory?.summary || data.call?.memorySummaryLoaded || '',
+    };
+    state.patientMemory = data.patient || null;
+
     $('simEmpty').classList.add('hidden');
     $('simView').classList.remove('hidden');
 
@@ -535,7 +550,14 @@ async function startCall() {
     state.lastNomiReply = data.nomiReply || '';
     renderSim();
     loadActionLink();
-    toast('New call started', 'ok');
+    toast(
+      state.callMemory.used
+        ? `Returning patient — ${state.callMemory.priorCallCount} prior call${
+            state.callMemory.priorCallCount === 1 ? '' : 's'
+          } loaded from memory`
+        : 'New call started',
+      state.callMemory.used ? 'info' : 'ok'
+    );
 
     if (state.voiceMode) {
       // Voice Mode: speak the greeting, then start listening automatically.
@@ -683,6 +705,14 @@ async function refreshCallExtras() {
       const b = state.booking || state.followUpBooking;
       toast(b?.mock ? 'Booking created (mock)' : 'Booking confirmed', 'ok');
     }
+    // Memory badge: what was injected at call start + what is stored for next time.
+    state.callMemory = {
+      used: Boolean(call.memoryUsed),
+      priorCallCount: Number(call.patientPriorCallCount || 0),
+      summary: call.memorySummaryLoaded || state.callMemory.summary,
+    };
+    if (call.patient) state.patientMemory = call.patient;
+    renderMemory();
     renderNotifications();
     renderHero();
     renderCallFooter();
@@ -736,6 +766,81 @@ async function sendTurn() {
   if (!text) return;
   input.value = '';
   await submitPatientTurn(text, { source: 'text' });
+}
+
+// ------------------------------ memory demo (2 calls) ------------------------------
+// Scripted demo: call 1 creates history for +919800000001, call 2 dials the same
+// number so Nomi starts with "Returning patient" context.
+const MEMORY_DEMO_CALLS = [
+  {
+    scenarioKey: 'post_surgery',
+    name: 'Rakesh Kumar',
+    caregiver: '+919800000002',
+    reason: 'hernia surgery yesterday',
+  },
+  {
+    scenarioKey: 'post_surgery',
+    name: 'Rakesh Kumar',
+    caregiver: '+919800000002',
+    reason: '24h follow-up recheck',
+  },
+];
+
+// Mild fever + clean pain/swelling → one red flag, call escalates.
+const MEMORY_DEMO_TURNS = [
+  'Haan bolo, thoda thoda fever tha raat ko',
+  'Pain toh normal hai, swelling nahi hai',
+];
+
+let memoryDemoRunning = false;
+
+async function runMemoryDemo() {
+  if (memoryDemoRunning) return;
+  if (state.callId && !state.done) {
+    toast('Finish or end the current call first', 'warn');
+    return;
+  }
+
+  const btn = $('btnMemoryDemo');
+  memoryDemoRunning = true;
+  if (btn) btn.disabled = true;
+
+  try {
+    // ---- call 1: first call for +919800000001 --------------------------------
+    applySetup(MEMORY_DEMO_CALLS[0]);
+    await startCall();
+    if (!state.callId) throw new Error('could not start call 1');
+    toast('Memory demo · call 1 of 2 — first call', 'info');
+
+    for (const line of MEMORY_DEMO_TURNS) {
+      if (!state.callId || state.done) break;
+      await submitPatientTurn(line, { source: 'demo' });
+    }
+
+    // The model usually closes the call itself; make sure it does, so the patient
+    // snapshot is written before call 2 starts.
+    if (state.callId && !state.done) {
+      await submitPatientTurn('Please end the call now.', { source: 'control' });
+    }
+
+    // ---- call 2: same number → returning patient -----------------------------
+    applySetup(MEMORY_DEMO_CALLS[1]);
+    await startCall();
+    if (state.callId) {
+      toast(
+        state.callMemory.used
+          ? `Memory demo · call 2 — returning patient (${state.callMemory.priorCallCount} prior)`
+          : 'Memory demo · call 2 — no prior memory found',
+        state.callMemory.used ? 'ok' : 'warn'
+      );
+    }
+    renderMemory();
+  } catch (err) {
+    toast(`Memory demo failed: ${err.message}`, 'danger');
+  } finally {
+    memoryDemoRunning = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
 // Closes the live call through the same endpoint a patient turn uses: the model
@@ -1343,6 +1448,7 @@ function wireTestSay() {
 function renderSim() {
   renderHero();
   renderCallFooter();
+  renderMemory();
   renderAnswers();
   renderFlags();
   renderTools();
@@ -1350,6 +1456,69 @@ function renderSim() {
   renderNotifications();
   renderLatency();
   renderVoiceControls();
+}
+
+// ------------------------------ patient memory ------------------------------
+function memoryTone(outcome) {
+  const o = String(outcome || '').toLowerCase();
+  if (o === 'escalated' || o === 'failed') return 'pill-danger';
+  if (o === 'rescheduled') return 'pill-info';
+  if (['ok', 'stopped', 'completed'].includes(o)) return 'pill-ok';
+  return 'pill-muted';
+}
+
+function memoryRowsHtml(mem, p) {
+  const rows = [
+    ['Prior calls', esc(mem.priorCallCount)],
+    p.lastOutcome
+      ? ['Last outcome', `<span class="pill ${memoryTone(p.lastOutcome)}">${esc(prettyStatus(p.lastOutcome))}</span>`]
+      : null,
+    p.lastCallAt ? ['Last call', esc(dateTimeOf(p.lastCallAt))] : null,
+    p.preferredLanguage ? ['Preferred language', esc(p.preferredLanguage)] : null,
+    Number(p.totalCalls || 0) ? ['Calls on record', esc(Number(p.totalCalls))] : null,
+  ].filter(Boolean);
+
+  return `<div class="memory-rows">${rows
+    .map(
+      ([label, value]) =>
+        `<div class="memory-row"><span class="mr-label">${label}</span><span class="mr-value">${value}</span></div>`
+    )
+    .join('')}</div>`;
+}
+
+// "Returning patient · N prior call(s)" badge for the live panel.
+function renderMemory() {
+  const node = $('memoryCard');
+  if (!node) return;
+
+  const mem = state.callMemory || { used: false, priorCallCount: 0, summary: '' };
+  const p = state.patientMemory || {};
+  const totalCalls = Number(p.totalCalls || 0);
+
+  if (mem.used) {
+    node.innerHTML = `
+      <div class="memory-flag memory-returning"><span class="memory-dot"></span>Returning patient · ${esc(
+        mem.priorCallCount
+      )} prior call${mem.priorCallCount === 1 ? '' : 's'}</div>
+      ${memoryRowsHtml(mem, p)}
+      ${p.lastCallSummary ? `<div class="memory-summary">${esc(p.lastCallSummary)}</div>` : ''}
+      ${
+        mem.summary
+          ? `<details class="memory-detail"><summary>Context injected into the prompt</summary><pre>${esc(
+              mem.summary
+            )}</pre></details>`
+          : ''
+      }`;
+    return;
+  }
+
+  node.innerHTML = `
+    <div class="memory-flag memory-first">First call for this patient</div>
+    <p class="memory-note">${
+      totalCalls
+        ? 'Memory saved — the next call will continue from here.'
+        : 'Nomi starts fresh. Memory is saved automatically when the call ends.'
+    }</p>`;
 }
 
 function renderWaveform() {
@@ -1612,11 +1781,20 @@ function renderEscalation() {
 }
 
 function bookingRowHtml(label, b) {
+  // Only a real Cal.com booking may be clickable; mock ones get an explicit label
+  // plus the Cal.com failure reason as a tooltip.
+  const hint = String(b.warning || b.error || '').trim();
+  const detail = b.mock
+    ? `<span class="booking-mock-note" title="${esc(hint)}">Mock booking (Cal.com not connected / API error)</span>`
+    : b.link
+      ? `<a class="booking-link" href="${esc(b.link)}" target="_blank" rel="noreferrer">Cal.com ↗</a>`
+      : '';
   return `<div class="notif-row">
     ${channelBadge('booking')}
     <span class="notif-role">${esc(label)}</span>
     <span class="pill ${b.mock ? 'pill-warn' : 'pill-ok'}">${b.mock ? 'MOCK' : 'confirmed'}</span>
     <span class="notif-recipient">${esc(b.slotIso || b.id || '')}</span>
+    ${detail}
   </div>`;
 }
 
@@ -2131,19 +2309,51 @@ async function openCallModal(callId) {
 }
 
 function bookingBlock(label, b) {
-  const link = b.link
-    ? `<a href="${esc(b.link)}" target="_blank" rel="noreferrer">${esc(b.link)}</a>`
-    : '—';
+  // Mock bookings are never real Cal.com events — no clickable link, clear label.
+  const link = b.mock
+    ? '<span class="booking-mock-note">Mock booking (Cal.com not connected / API error)</span>'
+    : b.link
+      ? `<a class="booking-link" href="${esc(b.link)}" target="_blank" rel="noreferrer">${esc(b.link)}</a>`
+      : '—';
+  const hint = b.mock ? String(b.warning || b.error || '').trim() : '';
   return `<div class="booking-row">
     <div>${channelBadge('booking')}<span class="notif-role"> ${esc(label)}</span>
       <span class="pill ${b.mock ? 'pill-warn' : 'pill-ok'}">${b.mock ? 'MOCK booking' : 'confirmed'}</span></div>
     <div class="booking-slot">${esc(b.slotIso || '—')}</div>
     <div class="hint">${esc(b.eventType || '')} · id ${esc(b.id || '—')} · ${link}</div>
+    ${hint ? `<div class="hint booking-error-hint">${esc(hint.slice(0, 240))}</div>` : ''}
   </div>`;
 }
 
 const modalSection = (title, body) =>
   `<div class="modal-section"><h4>${esc(title)}</h4>${body}</div>`;
+
+// Drawer block: was cross-call memory injected into this call, and what does the
+// patient record hold for next time?
+function patientMemoryHtml(call) {
+  const used = Boolean(call.memoryUsed);
+  const prior = Number(call.patientPriorCallCount || 0);
+  const loaded = call.memorySummaryLoaded || '';
+  const p = call.patient || {};
+
+  if (!used) {
+    return `<div class="memory-flag memory-first">First call for this patient</div>
+      <p class="memory-note">No prior context was injected into this call's prompt.</p>`;
+  }
+
+  return `<div class="memory-flag memory-returning"><span class="memory-dot"></span>Returning patient · ${esc(
+    prior
+  )} prior call${prior === 1 ? '' : 's'}</div>
+    ${memoryRowsHtml({ priorCallCount: prior }, p)}
+    ${p.lastCallSummary ? `<div class="memory-summary">${esc(p.lastCallSummary)}</div>` : ''}
+    ${
+      loaded
+        ? `<details class="memory-detail"><summary>Context injected into the prompt</summary><pre>${esc(
+            loaded
+          )}</pre></details>`
+        : ''
+    }`;
+}
 
 function renderCallModal(call) {
   const patient = call.patient || {};
@@ -2276,6 +2486,7 @@ function renderCallModal(call) {
       </dl>${actionLink}`
     ),
     modalSection('Summary', `<p>${esc(call.summary || '—')}</p>`),
+    modalSection('Patient memory', patientMemoryHtml(call)),
     modalSection('Answers', answers),
     modalSection('Red flags', flags),
     modalSection('Notifications (sms · email · slack)', notificationRows),
@@ -2416,6 +2627,7 @@ async function init() {
   wireTestSay();
 
   renderAnswers();
+  renderMemory();
   renderLatency();
   renderTools();
   renderFlags();

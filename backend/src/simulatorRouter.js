@@ -3,6 +3,7 @@ import { Scenario } from './models/Scenario.js';
 import { startSimulatedCall, handlePatientTurn } from './ai/callOrchestrator.js';
 import { Call } from './models/Call.js';
 import { Patient } from './models/Patient.js';
+import { shapePatientMemory } from './services/patientMemory.js';
 
 export const simulatorRouter = express.Router();
 
@@ -24,7 +25,7 @@ simulatorRouter.post('/api/simulator/start', async (req, res) => {
       return res.status(400).json({ ok: false, error: `Unknown scenario: ${scenarioKey}` });
     }
 
-    const { call, nomiReply } = await startSimulatedCall({
+    const { call, nomiReply, patient } = await startSimulatedCall({
       name,
       phone,
       caregiverName,
@@ -34,7 +35,29 @@ simulatorRouter.post('/api/simulator/start', async (req, res) => {
       language,
     });
 
-    res.json({ ok: true, callId: String(call._id), nomiReply, call });
+    res.json({
+      ok: true,
+      callId: String(call._id),
+      nomiReply,
+      call,
+      // Returning-patient context so the UI can show the memory badge immediately.
+      memory: {
+        used: Boolean(call.memoryUsed),
+        priorCallCount: Number(call.patientPriorCallCount || 0),
+        summary: call.memorySummaryLoaded || '',
+      },
+      patient: patient
+        ? {
+            id: String(patient._id),
+            name: patient.name || '',
+            phone: patient.phone || '',
+            language: patient.language || 'en-IN',
+            caregiverName: patient.caregiverName || '',
+            caregiverPhone: patient.caregiverPhone || '',
+            ...shapePatientMemory(patient),
+          }
+        : null,
+    });
   } catch (err) {
     console.error('[simulator] start error:', err.message);
     res.status(500).json({ ok: false, error: err.message });

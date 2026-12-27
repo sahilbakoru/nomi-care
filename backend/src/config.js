@@ -51,6 +51,13 @@ export const config = {
     eventTypeReschedule: opt('CALCOM_EVENT_TYPE_RESCHEDULE', 'reschedule'),
     eventTypeNurse: opt('CALCOM_EVENT_TYPE_NURSE', 'nurse-followup'),
     timezone: opt('CALCOM_TIMEZONE', 'Asia/Kolkata'),
+    // Cal.com v2 needs the event-type owner when addressing by slug:
+    // GET /v2/slots?eventTypeSlug=…&username=… (or eventTypeId instead).
+    username: opt('CALCOM_USERNAME'),
+    // Attendee email used for bookings when the patient has none on file.
+    // Cal.com rejects undeliverable domains (e.g. patient@example.com), so set
+    // this to a mailbox you can receive test confirmations at.
+    attendeeEmail: opt('CALCOM_ATTENDEE_EMAIL'),
   },
 };
 
@@ -106,5 +113,10 @@ export function logConfigSummary() {
     config.calcomEnabled ? 'api' : 'mock',
     '| nurse =',
     config.notify.nurseEmail
+  );
+  console.log(
+    '[config] CALCOM_API_KEY =',
+    s(config.calcom.apiKey),
+    `(reschedule=${config.calcom.eventTypeReschedule}, nurse=${config.calcom.eventTypeNurse}, tz=${config.calcom.timezone})`
   );
 }

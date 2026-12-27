@@ -13,6 +13,26 @@ export function fillTemplate(template, vars) {
   return String(template || '').replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? 'unknown');
 }
 
+// The call handed to request_human_escalation can be a snapshot taken before the
+// transcript was written/updated. Re-read the transcript so the email's
+// "last 4 lines" excerpt is never empty/stale.
+export async function withFreshTranscript(call) {
+  const base = typeof call?.toObject === 'function' ? call.toObject() : { ...(call || {}) };
+  let transcript = Array.isArray(base.transcript) ? base.transcript : [];
+
+  if (base._id) {
+    try {
+      const fresh = await Call.findById(base._id).select('transcript').lean();
+      const dbLines = Array.isArray(fresh?.transcript) ? fresh.transcript : [];
+      if (dbLines.length >= transcript.length) transcript = dbLines;
+    } catch (err) {
+      console.error('[notify] transcript refresh failed:', err.message);
+    }
+  }
+
+  return { ...base, transcript };
+}
+
 export function buildEscalationMessage({ call, patient, scenario, reason }) {
   const answersObj = Object.fromEntries(
     (call?.answers || []).map((a) => [a.key, a.normalized])
@@ -65,6 +85,8 @@ export async function dispatchEscalationNotifications({
   const actionUrl = buildActionUrl(callId);
   const routing = resolveRouting(call.scenarioKey, call.answers, redFlags, patient || {});
   const message = buildEscalationMessage({ call, patient, scenario, reason });
+  // Emails carry a transcript excerpt — always use the latest transcript.
+  const callForEmail = await withFreshTranscript(call);
 
   // Never double-notify a channel/recipient that already got this call's alert.
   const alreadyNotified = new Set(
@@ -88,7 +110,7 @@ export async function dispatchEscalationNotifications({
       };
     } else if (route.channel === 'email') {
       const mail = await sendNurseAlertEmail({
-        call,
+        call: callForEmail,
         patient,
         scenario,
         redFlags,

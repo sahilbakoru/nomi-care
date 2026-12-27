@@ -78,6 +78,10 @@ const bookingSchema = new Schema(
     eventType: { type: String, default: '' },
     link: { type: String, default: '' },
     mock: { type: Boolean, default: false },
+    // Why a mock booking was created (Cal.com not connected / API error) — shown
+    // as the hint next to "Mock booking …" in the UI.
+    warning: { type: String, default: '' },
+    error: { type: String, default: '' },
     ts: { type: Date, default: Date.now },
   },
   { _id: false }
@@ -124,6 +128,12 @@ const callSchema = new Schema({
   actions: { type: [actionSchema], default: [] },
   booking: { type: bookingSchema, default: null },
   followUpBooking: { type: bookingSchema, default: null },
+  // --- patient memory (cross-call context injected at call start) ---
+  memoryUsed: { type: Boolean, default: false },
+  memorySummaryLoaded: { type: String, default: '' },
+  patientPriorCallCount: { type: Number, default: 0 },
+  // Set once the patient snapshot has been written for this call (idempotency).
+  memoryUpdated: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now },
 });
 

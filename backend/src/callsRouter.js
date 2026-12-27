@@ -7,6 +7,7 @@ import { Scenario } from './models/Scenario.js';
 import { beginCall, finalizeCall } from './ai/callOrchestrator.js';
 import { emit } from './services/eventBus.js';
 import { buildActionUrl } from './services/magicLink.js';
+import { findOrCreatePatientByPhone, shapePatientMemory } from './services/patientMemory.js';
 
 export const callsRouter = express.Router();
 
@@ -80,7 +81,21 @@ callsRouter.get('/api/calls/:id', async (req, res) => {
       callId: String(call._id),
       patientName: patient?.name || 'Unknown',
       phone: patient?.phone || '',
-      patient: patient || null,
+      // --- cross-call memory (always present, even for pre-memory calls) ---
+      memoryUsed: Boolean(call.memoryUsed),
+      patientPriorCallCount: Number(call.patientPriorCallCount || 0),
+      memorySummaryLoaded: call.memorySummaryLoaded || '',
+      patient: patient
+        ? {
+            _id: patient._id,
+            name: patient.name || '',
+            phone: patient.phone || '',
+            language: patient.language || 'en-IN',
+            caregiverName: patient.caregiverName || '',
+            caregiverPhone: patient.caregiverPhone || '',
+            ...shapePatientMemory(patient),
+          }
+        : null,
       // Signed magic link for the Nurse Action Page (7-day expiry).
       actionUrl: buildActionUrl(call._id),
     });
@@ -118,7 +133,7 @@ callsRouter.post('/api/calls/start', async (req, res) => {
       return res.status(400).json({ ok: false, error: `Unknown scenario: ${scenarioKey}` });
     }
 
-    const patient = await Patient.create({
+    const patient = await findOrCreatePatientByPhone({
       name,
       phone,
       caregiverName,
@@ -133,11 +148,15 @@ callsRouter.post('/api/calls/start', async (req, res) => {
       scenarioKey,
       status: 'queued',
       reason,
-      language,
+      language:
+        (!language || language === 'en-IN') && patient.preferredLanguage
+          ? patient.preferredLanguage
+          : language || 'en-IN',
     });
 
     const twilioCall = await twilioClient.calls.create({
-      to: phone,
+      // Dial the normalized E.164 number stored on the patient record.
+      to: patient.phone || phone,
       from: config.twilio.phoneNumber,
       url: `${config.baseUrl}/twilio/outbound?callId=${call._id}`,
       statusCallback: `${config.baseUrl}/twilio/status?callId=${call._id}`,
@@ -149,12 +168,12 @@ callsRouter.post('/api/calls/start', async (req, res) => {
     call.startedAt = new Date();
     call.auditEvents.push({
       type: 'twilio_call_created',
-      payload: { sid: twilioCall.sid, to: phone },
+      payload: { sid: twilioCall.sid, to: patient.phone || phone },
       ts: new Date(),
     });
     await call.save();
 
-    console.log('[twilio] call started:', twilioCall.sid, 'to', phone);
+    console.log('[twilio] call started:', twilioCall.sid, 'to', patient.phone || phone);
     res.json({ ok: true, callId: String(call._id), twilioSid: twilioCall.sid });
   } catch (err) {
     console.error('[twilio] start error:', err.message);
@@ -202,7 +221,8 @@ callsRouter.post('/twilio/inbound', async (req, res) => {
       const scenario = await Scenario.findOne({ key: wantedKey }).catch(() => null);
       const from = req.body?.From || '';
 
-      const patient = await Patient.create({
+      // Same number calling again → same Patient record (and its memory).
+      const patient = await findOrCreatePatientByPhone({
         name: from ? `Inbound ${from}` : 'Inbound Caller',
         phone: from || '+910000000000',
         language: 'en-IN',

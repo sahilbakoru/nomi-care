@@ -15,5 +15,6 @@
   "search.exclude": {
     "node_modules": true,
     "package-lock.json": true
-  }
+  },
+  "python.terminal.useEnvFile": true
 }

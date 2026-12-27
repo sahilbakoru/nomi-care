@@ -14,8 +14,11 @@ import { Scenario } from './models/Scenario.js';
 import { callsRouter } from './callsRouter.js';
 import { simulatorRouter } from './simulatorRouter.js';
 import { batchesRouter } from './batchesRouter.js';
+import { patientsRouter } from './patientsRouter.js';
+import { calcomRouter } from './calcomRouter.js';
 import { sseRouter } from './sseRouter.js';
 import { actionRouter } from './actionRouter.js';
+import { getCalcomStatus } from './services/calcom.js';
 import { attachWebSocketServer } from './wsServer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -33,6 +36,7 @@ app.use(express.static(publicDir));
 app.get('/', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 
 app.get('/health', (_req, res) => {
+  const calcom = getCalcomStatus();
   res.json({
     ok: true,
     ts: new Date().toISOString(),
@@ -44,6 +48,12 @@ app.get('/health', (_req, res) => {
       email: config.emailEnabled,
       slack: config.slackEnabled,
       calcom: config.calcomEnabled,
+    },
+    // Cal.com config + the last real-API failure (empty string when healthy).
+    calcom: {
+      configured: calcom.configured,
+      apiKeyPresent: calcom.apiKeyPresent,
+      lastError: calcom.lastError,
     },
   });
 });
@@ -60,6 +70,8 @@ app.get('/api/scenarios', async (_req, res) => {
 app.use(callsRouter);
 app.use(simulatorRouter);
 app.use(batchesRouter);
+app.use(patientsRouter);
+app.use(calcomRouter);
 app.use(actionRouter);
 app.use(sseRouter);
 

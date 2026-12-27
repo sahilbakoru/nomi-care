@@ -134,6 +134,7 @@ async function bookCallback(call, patient, slotIso = '') {
     eventType: config.calcom.eventTypeNurse,
     slotIso: chosen,
     patientName: patient?.name || 'Patient',
+    patientEmail: patient?.email || '',
     patientPhone: patient?.phone || '',
     notes: 'Nurse callback scheduled from action page',
   });
@@ -145,6 +146,8 @@ async function bookCallback(call, patient, slotIso = '') {
     eventType: booking.eventType || config.calcom.eventTypeNurse,
     link: booking.link || '',
     mock: Boolean(booking.mock),
+    warning: booking.warning || '',
+    error: booking.error || '',
     ts: new Date(),
   };
   call.nurseStatus = 'follow_up_scheduled';

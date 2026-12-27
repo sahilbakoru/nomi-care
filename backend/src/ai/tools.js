@@ -10,6 +10,7 @@ import {
   buildEscalationMessage,
 } from '../services/notifications.js';
 import { getRescheduleSlots, createBooking } from '../services/calcom.js';
+import { updatePatientMemoryAfterCall } from '../services/patientMemory.js';
 
 export const TOOL_DEFINITIONS = [
   {
@@ -309,6 +310,10 @@ export async function executeTool(callId, name, args = {}) {
     });
     await fresh.save();
 
+    // The call is now in a terminal state — write the patient memory snapshot.
+    // Idempotent: end_call may run afterwards and only refreshes the snapshot.
+    await updatePatientMemoryAfterCall(fresh._id);
+
     return {
       ok: true,
       escalated: true,
@@ -363,6 +368,7 @@ export async function executeTool(callId, name, args = {}) {
       eventType: config.calcom.eventTypeReschedule,
       slotIso,
       patientName: patient?.name || 'Patient',
+      patientEmail: patient?.email || '',
       patientPhone: patient?.phone || '',
       notes: String(args.reason || call.reason || ''),
     });
@@ -384,6 +390,9 @@ export async function executeTool(callId, name, args = {}) {
       eventType,
       link: booking.link || '',
       mock: Boolean(booking.mock),
+      // Carries the Cal.com failure reason when a mock booking was substituted.
+      warning: booking.warning || '',
+      error: booking.error || '',
       ts: new Date(),
     };
     call.actions.push({
@@ -403,6 +412,8 @@ export async function executeTool(callId, name, args = {}) {
         eventType,
         mock: Boolean(booking.mock),
         link: booking.link || '',
+        // Surface why a mock booking was created (Cal.com failure), never silent.
+        ...(booking.warning ? { warning: booking.warning, error: booking.error || '' } : {}),
       },
       ts: new Date(),
     });
@@ -418,6 +429,7 @@ export async function executeTool(callId, name, args = {}) {
         eventType,
         link: booking.link || '',
         mock: Boolean(booking.mock),
+        ...(booking.warning ? { warning: booking.warning } : {}),
       },
     };
   }
@@ -434,6 +446,7 @@ export async function executeTool(callId, name, args = {}) {
       eventType: config.calcom.eventTypeNurse,
       slotIso,
       patientName: patient?.name || 'Patient',
+      patientEmail: patient?.email || '',
       patientPhone: patient?.phone || '',
       notes: String(args.reason || call.reason || ''),
     });
@@ -455,6 +468,8 @@ export async function executeTool(callId, name, args = {}) {
       eventType,
       link: booking.link || '',
       mock: Boolean(booking.mock),
+      warning: booking.warning || '',
+      error: booking.error || '',
       ts: new Date(),
     };
     call.nurseStatus = 'follow_up_scheduled';
@@ -473,6 +488,7 @@ export async function executeTool(callId, name, args = {}) {
         eventType,
         mock: Boolean(booking.mock),
         link: booking.link || '',
+        ...(booking.warning ? { warning: booking.warning, error: booking.error || '' } : {}),
       },
       ts: new Date(),
     });
@@ -488,6 +504,7 @@ export async function executeTool(callId, name, args = {}) {
         eventType,
         link: booking.link || '',
         mock: Boolean(booking.mock),
+        ...(booking.warning ? { warning: booking.warning } : {}),
       },
     };
   }
@@ -536,6 +553,9 @@ export async function executeTool(callId, name, args = {}) {
       ts: new Date(),
     });
     await current.save();
+
+    // Persist the patient's cross-call memory (idempotent per call).
+    await updatePatientMemoryAfterCall(current._id);
 
     emit(topic, {
       type: 'end',

@@ -16,6 +16,13 @@ const patientSchema = new mongoose.Schema({
   preferredCallTime: { type: String, default: '' },
   prefersText: { type: Boolean, default: false },
   optOut: { type: Boolean, default: false },
+  // --- lightweight cross-call memory (all optional, safe defaults) ---
+  lastScenarioKey: { type: String, default: '' },
+  lastOutcome: { type: String, default: '' },
+  lastCallSummary: { type: String, default: '' },
+  lastCallAt: { type: Date, default: null },
+  preferredLanguage: { type: String, default: '' },
+  totalCalls: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now },
 });
 

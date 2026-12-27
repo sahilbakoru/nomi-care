@@ -6,6 +6,14 @@ import { TOOL_DEFINITIONS, executeTool } from './tools.js';
 import { normalizeAnswer } from '../rules/redFlags.js';
 import { emit } from '../services/eventBus.js';
 import { labelForSlot } from '../services/calcom.js';
+import {
+  findOrCreatePatientByPhone,
+  getRecentCallMemory,
+  buildMemoryBlock,
+  backfillPatientSnapshot,
+  memoryDebugString,
+  MEMORY_PROMPT_RULES,
+} from '../services/patientMemory.js';
 
 const FINAL_STATUSES = ['completed', 'escalated', 'failed', 'no_answer'];
 
@@ -19,7 +27,7 @@ function callTopic(callId) {
   return `call:${callId}`;
 }
 
-function buildSystemPrompt(scenario, patient, call) {
+function buildSystemPrompt(scenario, patient, call, memoryBlock = '') {
   const checklist = scenario.questions
     .map((q, i) => `${i + 1}. [${q.key}] ${q.prompt}`)
     .join('\n');
@@ -90,7 +98,16 @@ PATIENT
 - Language: ${call.language || 'en-IN'}
 - Call reason: ${call.reason || scenario.description}
 
-CHECKLIST (ask in this order; skip the ones already recorded)
+${
+  memoryBlock
+    ? `${memoryBlock}
+
+MEMORY RULES
+- ${MEMORY_PROMPT_RULES}
+
+`
+    : ''
+}CHECKLIST (ask in this order; skip the ones already recorded)
 ${checklist}
 
 ANSWERS ALREADY RECORDED
@@ -155,6 +172,28 @@ export async function beginCall(call) {
   if (!scenario) throw new Error(`Unknown scenario: ${call.scenarioKey}`);
   const patient = await Patient.findById(call.patientId);
 
+  // --- patient memory: what do we already know about this person? -----------
+  // Every start path (simulator / batch / inbound / WS bridge) funnels through
+  // here, so the memory stamp is always present on the call.
+  const priorCalls = patient
+    ? await getRecentCallMemory(patient._id, 2, { excludeCallId: call._id })
+    : [];
+
+  // History can predate this feature; fill the snapshot before we read it so the
+  // "last outcome / last summary" shown to the nurse is always accurate.
+  const patientDoc =
+    patient && priorCalls.length ? await backfillPatientSnapshot(patient, priorCalls) : patient;
+
+  const memoryBlock = buildMemoryBlock(patientDoc, priorCalls);
+  call.memoryUsed = priorCalls.length > 0;
+  call.patientPriorCallCount = priorCalls.length;
+  call.memorySummaryLoaded = memoryDebugString(memoryBlock);
+  if (priorCalls.length) {
+    console.log(
+      `[memory] ${patient.name} — ${priorCalls.length} prior call(s) in memory for call ${call._id}`
+    );
+  }
+
   const hasGreeting = call.transcript.some((t) => t.speaker === 'nomi');
   const greeting = hasGreeting
     ? [...call.transcript].reverse().find((t) => t.speaker === 'nomi').text
@@ -174,7 +213,7 @@ export async function beginCall(call) {
     ts: new Date().toISOString(),
   });
 
-  return { call, nomiReply: greeting, patient, scenario };
+  return { call, nomiReply: greeting, patient: patientDoc, scenario };
 }
 
 // Starts a simulated (no Twilio) call. Pass `callId` to reuse a Call that was
@@ -208,6 +247,12 @@ export async function startSimulatedCall({
         dirty = true;
       }
       if (dirty) await patient.save();
+
+      // Memory: when the caller did not pin a language (or left the schema
+      // default), reuse what this patient preferred last time.
+      if ((!existing.language || existing.language === 'en-IN') && patient.preferredLanguage) {
+        existing.language = patient.preferredLanguage;
+      }
     }
     return beginCall(existing);
   }
@@ -215,7 +260,9 @@ export async function startSimulatedCall({
   const scenario = await Scenario.findOne({ key: scenarioKey });
   if (!scenario) throw new Error(`Unknown scenario: ${scenarioKey}`);
 
-  const patient = await Patient.create({
+  // One Patient per normalized phone number: repeat callers reuse the record
+  // (and therefore their memory) instead of creating duplicates.
+  const patient = await findOrCreatePatientByPhone({
     name,
     phone,
     caregiverName: caregiverName || (caregiverPhone ? 'Caregiver' : ''),
@@ -225,11 +272,17 @@ export async function startSimulatedCall({
     verified: true,
   });
 
+  // Language precedence: explicit request → stored preference → schema default.
+  const effectiveLanguage =
+    (!language || language === 'en-IN') && patient.preferredLanguage
+      ? patient.preferredLanguage
+      : language || 'en-IN';
+
   const call = await Call.create({
     patientId: patient._id,
     scenarioKey,
     status: 'in_progress',
-    language,
+    language: effectiveLanguage,
     reason,
     startedAt: new Date(),
   });
@@ -237,13 +290,24 @@ export async function startSimulatedCall({
   return beginCall(call);
 }
 
+// Calls whose PATIENT MEMORY block has already been logged (avoid per-turn spam).
+const memoryLogged = new Set();
+
 async function runLlmTurn(callId) {
   const call = await Call.findById(callId);
   const patient = await Patient.findById(call.patientId);
   const scenario = await Scenario.findOne({ key: call.scenarioKey });
 
+  // Continuity: the last finished calls for this patient (never the live one).
+  const priorCalls = await getRecentCallMemory(call.patientId, 2, { excludeCallId: call._id });
+  const memoryBlock = buildMemoryBlock(patient, priorCalls);
+  if (memoryBlock && !memoryLogged.has(String(call._id))) {
+    memoryLogged.add(String(call._id));
+    console.log(`[memory] PATIENT MEMORY injected for call ${call._id}:\n${memoryBlock}`);
+  }
+
   const messages = [
-    { role: 'system', content: buildSystemPrompt(scenario, patient, call) },
+    { role: 'system', content: buildSystemPrompt(scenario, patient, call, memoryBlock) },
     ...call.transcript.slice(-14).map((t) => ({
       role: t.speaker === 'nomi' ? 'assistant' : 'user',
       content: t.text,

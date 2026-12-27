@@ -255,9 +255,13 @@ function renderNotifications() {
 
 function bookingRow(label, b) {
   if (!b) return '';
-  const link = b.link
-    ? `<a href="${esc(b.link)}" target="_blank" rel="noreferrer">${esc(b.link)}</a>`
-    : '—';
+  // Mock bookings are never real Cal.com events — no clickable link, clear label.
+  const link = b.mock
+    ? '<span class="booking-mock-note">Mock booking (Cal.com not connected / API error)</span>'
+    : b.link
+      ? `<a class="booking-link" href="${esc(b.link)}" target="_blank" rel="noreferrer">${esc(b.link)}</a>`
+      : '—';
+  const hint = b.mock ? String(b.warning || b.error || '').trim() : '';
   return `<div class="booking-row">
     <div><span class="notif-role">${esc(label)}</span>
       <span class="pill ${b.mock ? 'pill-warn' : 'pill-ok'}">${
@@ -265,6 +269,7 @@ function bookingRow(label, b) {
   }</span></div>
     <div class="booking-slot">${esc(b.slotIso)}</div>
     <div class="hint">${esc(b.eventType || '')} · id ${esc(b.id || '—')} · ${link}</div>
+    ${hint ? `<div class="hint booking-error-hint">${esc(hint.slice(0, 240))}</div>` : ''}
   </div>`;
 }
 

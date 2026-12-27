@@ -207,6 +207,7 @@
 
                   <div class="setup-actions">
                     <button id="btnStartCall" class="btn btn-primary btn-lg" type="button">Start New Call</button>
+                    <button id="btnMemoryDemo" class="btn btn-ghost" type="button" title="Runs two calls for the same number so Nomi carries context across them">Run Memory Demo (2 calls)</button>
                     <span class="hint">Tip: switch to <strong>Voice Mode</strong> below to hear Nomi speak and reply by mic.</span>
                   </div>
 
@@ -351,6 +352,11 @@
                 </div>
 
                 <div class="col-side">
+                  <div class="card" id="memoryCardWrap">
+                    <div class="card-head"><h3>Patient memory</h3><span class="hint">cross-call</span></div>
+                    <div id="memoryCard" class="card-body"></div>
+                  </div>
+
                   <div class="card">
                     <div class="card-head"><h3>Extracted answers</h3><span class="hint">LLM + rules</span></div>
                     <div id="answersCard" class="card-body"></div>

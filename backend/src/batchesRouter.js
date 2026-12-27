@@ -9,6 +9,8 @@ import { Scenario } from './models/Scenario.js';
 import { config, isTwilioConfigured } from './config.js';
 import { parsePatientRows, CSV_COLUMNS } from './batch/csv.js';
 import { startBatchRunner, getControl, isRunning } from './batch/runner.js';
+import { findOrCreatePatientByPhone } from './services/patientMemory.js';
+import { normalizePhone } from './utils/phone.js';
 
 export const batchesRouter = express.Router();
 
@@ -91,9 +93,14 @@ batchesRouter.post('/api/batches/import', async (req, res) => {
 
     for (const row of rows) {
       const consentGiven = String(row.consent || '').trim().toLowerCase() === 'yes';
-      const phoneVerified = !trialMode || config.twilio.verifiedNumbers.includes(row.phone);
+      const normalizedPhone = normalizePhone(row.phone);
+      const phoneVerified =
+        !trialMode ||
+        (config.twilio.verifiedNumbers || []).map(normalizePhone).includes(normalizedPhone);
 
-      const patient = await Patient.create({
+      // One Patient per normalized phone: a number that already exists (from an
+      // earlier call or an earlier CSV row) is reused instead of duplicated.
+      const patient = await findOrCreatePatientByPhone({
         name: row.name || 'Unknown',
         phone: row.phone || 'not-provided',
         language: row.language || 'en-IN',

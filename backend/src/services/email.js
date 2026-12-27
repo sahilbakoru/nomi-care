@@ -107,6 +107,7 @@ function plainText({
   routing,
   actionUrl,
   bookingLink,
+  bookingNote = '',
   duration,
   excerpt,
 }) {
@@ -163,6 +164,7 @@ function plainText({
     lines.push(`  Mark resolved: ${actionUrl}`);
   }
   if (bookingLink) lines.push(`  Cal.com booking: ${bookingLink}`);
+  else if (bookingNote) lines.push(`  Cal.com booking: ${bookingNote}`);
   lines.push('');
   lines.push('This is an automated message from Nomi Care. Replies are not monitored.');
   return lines.join('\n');
@@ -190,7 +192,15 @@ export function buildEmailContent({
   const duration = callDurationMinutes(call);
   const base = String(config.baseUrl).replace(/\/+$/, '');
   const callLink = `${base}/`;
-  const bookingLink = call?.booking?.link || '';
+
+  // Mock bookings have no real Cal.com event — never present a fake URL as a link.
+  const booking = call?.booking || null;
+  const bookingLink = booking && !booking.mock ? booking.link || '' : '';
+  const bookingNote = booking?.mock
+    ? `Mock booking (Cal.com not connected / API error)${
+        booking.warning ? ` — ${booking.warning}` : ''
+      }`
+    : '';
 
   const text = plainText({
     call,
@@ -200,6 +210,7 @@ export function buildEmailContent({
     routing,
     actionUrl,
     bookingLink,
+    bookingNote,
     duration,
     excerpt,
   });
@@ -282,6 +293,7 @@ export function buildEmailContent({
         ${link(callLink, 'Open call record')}<br/>
         ${actionUrl ? `${link(actionUrl, 'Schedule callback')}<br/>${link(actionUrl, 'Mark resolved')}<br/>` : ''}
         ${bookingLink ? `${link(bookingLink, 'Cal.com booking')}<br/>` : ''}
+        ${!bookingLink && bookingNote ? `<span style="color:#92400e;">${esc(bookingNote)}</span><br/>` : ''}
       </div>
       <p style="font-size:12px;color:#6b7280;margin-top:20px;">This is an automated message from Nomi Care. Replies to this email are not monitored — use the Nurse Action Page links above.</p>
     </div>
