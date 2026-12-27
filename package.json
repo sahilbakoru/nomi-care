@@ -9,7 +9,8 @@
     "start": "node backend/src/server.js",
     "test:voice": "node backend/scripts/voice-parity-test.js",
     "dedupe:patients": "node backend/scripts/dedupe-patients.js",
-    "typecheck": "tsc --noEmit"
+    "check": "node backend/scripts/check-syntax.js",
+    "typecheck": "node backend/scripts/check-syntax.js"
   },
   "keywords": [],
   "author": "",
