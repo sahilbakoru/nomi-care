@@ -1,12 +1,15 @@
 import express from 'express';
-import { Patient } from './models/Patient.js';
-import { Call } from './models/Call.js';
 import { normalizePhone } from './utils/phone.js';
 import {
   getRecentCallMemory,
   buildMemoryBlock,
   shapePatientMemory,
 } from './services/patientMemory.js';
+
+import { resolveModel } from './services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
 
 export const patientsRouter = express.Router();
 

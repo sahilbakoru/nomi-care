@@ -1,6 +1,3 @@
-import { Batch } from '../models/Batch.js';
-import { Call } from '../models/Call.js';
-import { Patient } from '../models/Patient.js';
 import { config, isTwilioConfigured } from '../config.js';
 import { emit, waitForEvent } from '../services/eventBus.js';
 import {
@@ -10,6 +7,12 @@ import {
 } from '../ai/callOrchestrator.js';
 import { getScriptedPatientTurns, GENERIC_CLOSING_TURN } from './script.js';
 import { twilioClient } from '../twilioClient.js';
+
+import { resolveModel } from '../services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
+const Batch = resolveModel('Batch');
 
 const REAL_CALL_TIMEOUT_MS = 180000; // 3 minutes per real call
 

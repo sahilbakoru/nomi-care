@@ -2,15 +2,18 @@ import express from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Batch } from './models/Batch.js';
-import { Call } from './models/Call.js';
-import { Patient } from './models/Patient.js';
 import { Scenario } from './models/Scenario.js';
 import { config, isTwilioConfigured } from './config.js';
 import { parsePatientRows, CSV_COLUMNS } from './batch/csv.js';
 import { startBatchRunner, getControl, isRunning } from './batch/runner.js';
 import { findOrCreatePatientByPhone } from './services/patientMemory.js';
 import { normalizePhone } from './utils/phone.js';
+
+import { resolveModel } from './services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
+const Batch = resolveModel('Batch');
 
 export const batchesRouter = express.Router();
 
@@ -202,7 +205,6 @@ batchesRouter.post('/api/batches/import', async (req, res) => {
     res.status(500).json({ ok: false, error: err.message });
   }
 });
-
 
 // ---------------------------------------------------------------------------
 // Reads

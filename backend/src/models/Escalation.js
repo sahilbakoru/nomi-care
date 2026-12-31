@@ -26,5 +26,13 @@ const escalationSchema = new Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
+export { escalationSchema };
+
+// Register the Escalation schema on a tenant connection (clinic-owned database).
+export function registerEscalationModel(conn) {
+  return conn.models.Escalation || conn.model('Escalation', escalationSchema);
+}
+
+// Default-connection model — kept for one-off scripts (seed/cleanup).
 export const Escalation =
   mongoose.models.Escalation || mongoose.model('Escalation', escalationSchema);

@@ -9,9 +9,7 @@
 // Every webhook call needs the shared secret (header `x-nomi-secret`,
 // `?secret=` or body.secret) — default "nomi-demo-secret" (WEBHOOK_SECRET).
 import express from 'express';
-import { Batch } from './models/Batch.js';
 import { Scenario } from './models/Scenario.js';
-import { WebhookLog } from './models/WebhookLog.js';
 import {
   buildPatientAndCallFromRow,
   fetchSheetCsv,
@@ -20,6 +18,11 @@ import {
 } from './services/ingestion.js';
 import { parseCsv } from './batch/csv.js';
 import { normalizePhone } from './utils/phone.js';
+
+import { resolveModel } from './services/tenantDb.js';
+
+const Batch = resolveModel('Batch');
+const WebhookLog = resolveModel('WebhookLog');
 
 export const ingestionRouter = express.Router();
 
@@ -158,7 +161,6 @@ ingestionRouter.post('/api/ingest/sheets', async (req, res) => {
   }
 });
 
-
 // ---------------------------------------------------------------------------
 // Webhook: inbound patients
 // ---------------------------------------------------------------------------
@@ -286,7 +288,6 @@ async function processWebhookItems({ clinicKey, items, autoBatch = false }) {
     batchId: batch ? String(batch._id) : null,
   };
 }
-
 
 ingestionRouter.post('/api/webhooks/ingest/:clinicKey', async (req, res) => {
   try {

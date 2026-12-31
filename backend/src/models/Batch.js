@@ -31,4 +31,12 @@ const batchSchema = new Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
+export { batchSchema };
+
+// Register the Batch schema on a tenant connection (clinic-owned database).
+export function registerBatchModel(conn) {
+  return conn.models.Batch || conn.model('Batch', batchSchema);
+}
+
+// Default-connection model — kept for one-off scripts (seed/cleanup).
 export const Batch = mongoose.models.Batch || mongoose.model('Batch', batchSchema);

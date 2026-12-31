@@ -6,11 +6,14 @@
 //   buildPatientAndCallFromRow()  → { patient, call, skipped, reason }
 //
 // Consent is enforced here: a row without consent never becomes a queued call.
-import { Call } from '../models/Call.js';
 import { Scenario } from '../models/Scenario.js';
 import { parseCsv } from '../batch/csv.js';
 import { normalizePhone } from '../utils/phone.js';
 import { findOrCreatePatientByPhone } from './patientMemory.js';
+
+import { resolveModel } from './tenantDb.js';
+
+const Call = resolveModel('Call');
 
 // Columns that have a first-class meaning. Everything else lands in __variables.
 export const STANDARD_COLUMNS = [

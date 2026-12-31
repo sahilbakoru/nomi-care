@@ -18,9 +18,16 @@ import { patientsRouter } from './patientsRouter.js';
 import { calcomRouter } from './calcomRouter.js';
 import { agentsRouter } from './agentsRouter.js';
 import { ingestionRouter } from './ingestionRouter.js';
+import { settingsRouter } from './settingsRouter.js';
 import { sseRouter } from './sseRouter.js';
 import { actionRouter } from './actionRouter.js';
 import { getCalcomStatus } from './services/calcom.js';
+import {
+  DEFAULT_CLINIC_KEY,
+  initTenantRouting,
+  runWithClinicKey,
+  storageInfo,
+} from './services/tenantDb.js';
 import { attachWebSocketServer } from './wsServer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,13 +42,36 @@ app.use(express.text({ type: ['text/csv', 'text/plain'], limit: '2mb' }));
 
 app.use(express.static(publicDir));
 
+// Every request runs inside a clinic context so PHI models resolve to the right
+// database (BYODB). Single-clinic installs always use the default clinic key.
+app.use((req, _res, next) => {
+  const key =
+    req.get('x-clinic-key') ||
+    (req.query && req.query.clinicKey) ||
+    (req.body && req.body.clinicKey) ||
+    DEFAULT_CLINIC_KEY;
+  runWithClinicKey(String(key), next);
+});
+
 app.get('/', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 
-app.get('/health', (_req, res) => {
+app.get('/health', async (_req, res) => {
   const calcom = getCalcomStatus();
+  let storage = { mode: 'default', activeConnection: 'default', fallbackActive: false };
+  try {
+    const info = await storageInfo(DEFAULT_CLINIC_KEY);
+    storage = {
+      mode: info.mode,
+      activeConnection: info.activeConnection,
+      fallbackActive: info.fallbackActive,
+    };
+  } catch {
+    /* health must never fail because of storage lookups */
+  }
   res.json({
     ok: true,
     ts: new Date().toISOString(),
+    storage,
     twilioConfigured: isTwilioConfigured(),
     twilioTrialMode: config.twilio.trialMode,
     deepseekConfigured: isDeepSeekConfigured(),
@@ -82,6 +112,7 @@ app.use(patientsRouter);
 app.use(calcomRouter);
 app.use(agentsRouter);
 app.use(ingestionRouter);
+app.use(settingsRouter);
 app.use(actionRouter);
 app.use(sseRouter);
 
@@ -93,6 +124,8 @@ app.use((err, _req, res, _next) => {
 async function main() {
   logConfigSummary();
   await connectDB();
+  // Warm the BYODB route cache (clinic DB when configured, default DB otherwise).
+  await initTenantRouting();
   await seedScenarios();
 
   const server = http.createServer(app);

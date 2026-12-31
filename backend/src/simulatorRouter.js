@@ -1,9 +1,12 @@
 import express from 'express';
 import { Scenario } from './models/Scenario.js';
 import { startSimulatedCall, handlePatientTurn } from './ai/callOrchestrator.js';
-import { Call } from './models/Call.js';
-import { Patient } from './models/Patient.js';
 import { shapePatientMemory } from './services/patientMemory.js';
+
+import { resolveModel } from './services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
 
 export const simulatorRouter = express.Router();
 

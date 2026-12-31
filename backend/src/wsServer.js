@@ -1,9 +1,12 @@
 import { WebSocketServer } from 'ws';
-import { Call } from './models/Call.js';
 import { handlePatientTurn, beginCall, finalizeCall } from './ai/callOrchestrator.js';
 import { emit } from './services/eventBus.js';
 import { isTwilioConfigured } from './config.js';
 import { twilioClient } from './twilioClient.js';
+
+import { resolveModel } from './services/tenantDb.js';
+
+const Call = resolveModel('Call');
 
 // Twilio Conversation Relay bridge — protocol parity with the local harness
 // (backend/scripts/voice-parity-test.js) and the browser Voice Mode.

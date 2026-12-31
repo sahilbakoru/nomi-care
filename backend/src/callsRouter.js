@@ -1,13 +1,16 @@
 import express from 'express';
 import { config, isTwilioConfigured } from './config.js';
 import { twilioClient } from './twilioClient.js';
-import { Patient } from './models/Patient.js';
-import { Call } from './models/Call.js';
 import { Scenario } from './models/Scenario.js';
 import { beginCall, finalizeCall } from './ai/callOrchestrator.js';
 import { emit } from './services/eventBus.js';
 import { buildActionUrl } from './services/magicLink.js';
 import { findOrCreatePatientByPhone, shapePatientMemory } from './services/patientMemory.js';
+
+import { resolveModel } from './services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
 
 export const callsRouter = express.Router();
 
@@ -207,7 +210,6 @@ callsRouter.post('/twilio/outbound', async (req, res) => {
     res.type('text/xml').send('<Response><Say>Sorry, something went wrong.</Say></Response>');
   }
 });
-
 
 // Inbound demo line: creates a Patient + Call when no callId is supplied.
 // The greeting lives in the call transcript, so the WS bridge speaks it on "setup".

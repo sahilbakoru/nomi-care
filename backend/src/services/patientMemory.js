@@ -5,9 +5,12 @@
 //   buildMemoryBlock()            → compact system-prompt block
 //   updatePatientMemoryAfterCall()→ snapshot written when a call finalizes
 
-import { Patient } from '../models/Patient.js';
-import { Call } from '../models/Call.js';
 import { normalizePhone } from '../utils/phone.js';
+
+import { resolveModel } from './tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
 
 export { normalizePhone };
 

@@ -55,6 +55,19 @@ const state = {
   editingAgentId: null,
   webhookSecret: 'nomi-demo-secret',
   activeVariables: {},
+  // Bring Your Own Database (Settings → Data storage)
+  storage: {
+    mode: 'default',
+    hasUri: false,
+    uriMasked: '',
+    lastTestStatus: '',
+    lastTestError: '',
+    lastTestedAt: null,
+    activeConnection: 'default',
+    fallbackActive: false,
+    // true once the clinic flips the radio (so a late fetch can't revert it)
+    storageTouched: false,
+  },
 };
 
 const ANSWER_LABELS = {
@@ -306,6 +319,7 @@ const PAGE_META = {
   batch: { title: "Today's Care List", crumb: 'Workspace / Campaign Queue' },
   history: { title: 'Call History', crumb: 'Workspace / Call History' },
   agents: { title: 'Calling Agents', crumb: 'Workspace / Calling Agents' },
+  settings: { title: 'Settings', crumb: 'Workspace / Settings' },
 };
 
 function closeSidebar() {
@@ -323,6 +337,7 @@ function switchTab(tab) {
   if (tab === 'history') loadHistory();
   if (tab === 'agents') loadAgents();
   if (tab === 'batch') loadWebhookLogs();
+  if (tab === 'settings') loadStorage({ syncRadios: true });
 }
 
 function wireShell() {
@@ -2476,7 +2491,7 @@ function renderCallModal(call) {
   $('modalTitle').textContent = call.patientName || 'Call detail';
   $('modalSub').innerHTML = `${esc(scenarioLabel(call.scenarioKey))} · <span class="pill ${
     STATUS_PILL[call.status] || 'pill-muted'
-  }">${esc(prettyStatus(call.status))}</span> · ${esc(dateTimeOf(call.createdAt))}`;
+  }">${esc(prettyStatus(call.status))}</span> · ${esc(dateTimeOf(call.createdAt))} ${storageBadgeHtml()}`;
 
   const answers =
     (call.answers || [])
@@ -3200,6 +3215,183 @@ function wireIngestion() {
   $('btnWebhookLogs')?.addEventListener('click', loadWebhookLogs);
 }
 
+// ------------------------------ settings: data storage (BYODB) ------------------------------
+// Badge used in the call detail drawer: tells the nurse where this call's PHI lives.
+function storageBadgeHtml() {
+  const clinic = state.storage.mode === 'clinic';
+  const fallback = Boolean(state.storage.fallbackActive);
+  const label = clinic ? (fallback ? 'Clinic DB (fallback)' : 'Clinic DB') : 'Default';
+  const cls = clinic ? (fallback ? 'pill-warn' : 'pill-info') : 'pill-muted';
+  return `<span class="pill ${cls}">Storage: ${esc(label)}</span>`;
+}
+
+function storageStatus() {
+  const s = state.storage;
+  // Reflect the option the clinic is looking at (selected radio), not only the
+  // saved mode — so Test Connection gives immediate feedback before saving.
+  const selected = selectedStorageMode();
+  if (selected !== 'clinic') return { text: 'Default DB', cls: 'pill-muted' };
+  if (s.mode === 'clinic' && s.fallbackActive) return { text: 'Fallback → Default DB', cls: 'pill-warn' };
+  if (s.lastTestStatus === 'ok') return { text: 'Connected', cls: 'pill-ok' };
+  if (s.lastTestStatus === 'failed') return { text: 'Failed', cls: 'pill-danger' };
+  return { text: 'Not tested', cls: 'pill-warn' };
+}
+
+function selectedStorageMode() {
+  const checked = document.querySelector('input[name="storageMode"]:checked');
+  return checked ? checked.value : 'default';
+}
+
+function toggleClinicFields() {
+  const clinic = selectedStorageMode() === 'clinic';
+  $('clinicDbFields')?.classList.toggle('hidden', !clinic);
+  const save = $('btnStorageSave');
+  if (save) save.textContent = clinic ? 'Save & Use Clinic DB' : 'Save (Use Default DB)';
+}
+
+function renderStorage({ syncRadios = false } = {}) {
+  const s = state.storage;
+
+  // Never clobber a choice the clinic just made — only mirror the saved mode
+  // while the form is untouched.
+  if (syncRadios && !state.storage.storageTouched) {
+    document.querySelectorAll('input[name="storageMode"]').forEach((radio) => {
+      radio.checked = radio.value === (s.mode === 'clinic' ? 'clinic' : 'default');
+    });
+  }
+
+  const pill = $('storageStatusPill');
+  if (pill) {
+    const status = storageStatus();
+    pill.textContent = status.text;
+    pill.className = `pill ${status.cls}`;
+  }
+
+  toggleClinicFields();
+
+  const masked = $('storageUriMasked');
+  if (masked) {
+    masked.textContent = s.hasUri ? `Saved: ${s.uriMasked}` : '';
+    masked.classList.toggle('hidden', !s.hasUri);
+  }
+
+  const msg = $('storageMessage');
+  if (msg) {
+    if (s.mode === 'clinic' && s.fallbackActive) {
+      msg.innerHTML =
+        '<span class="wl-error">Clinic database unreachable — falling back to the default Nomi DB so calls keep working.</span>';
+    } else if (s.lastTestStatus === 'failed' && s.lastTestError) {
+      msg.innerHTML = `<span class="wl-error">Last connection error: ${esc(s.lastTestError)}</span>`;
+    } else if (s.mode === 'clinic' && s.activeConnection === 'clinic') {
+      msg.textContent = `Patient records are being written to ${s.uriMasked || 'your database'}.`;
+    } else if (s.lastTestStatus === 'ok') {
+      msg.innerHTML =
+        '<span class="wl-ok">Connection OK — press “Save &amp; Use Clinic DB” to start storing patient data there.</span>';
+    } else {
+      msg.textContent = '';
+    }
+  }
+
+  const badge = $('navStorageBadge');
+  if (badge) badge.classList.toggle('hidden', s.mode !== 'clinic');
+  const hint = $('storageHint');
+  if (hint) hint.textContent = s.lastTestedAt ? `Last tested ${dateTimeOf(s.lastTestedAt)}` : '';
+}
+
+async function loadStorage({ syncRadios = false } = {}) {
+  try {
+    const data = await api('/api/settings/storage');
+    state.storage = { ...state.storage, ...data };
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+  renderStorage({ syncRadios });
+}
+
+async function testStorage() {
+  const uri = ($('storageUri')?.value || '').trim();
+  const btn = $('btnStorageTest');
+  const label = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Testing…';
+  }
+  try {
+    const data = await api('/api/settings/storage/test', {
+      method: 'POST',
+      body: JSON.stringify({ uri }),
+    });
+    state.storage = { ...state.storage, ...data };
+    toast('Connection successful', 'ok');
+  } catch (err) {
+    toast(err.message, 'danger');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = label || 'Test Connection';
+    }
+  }
+  await loadStorage();
+}
+
+async function saveStorage() {
+  const mode = selectedStorageMode();
+  const uri = ($('storageUri')?.value || '').trim();
+  const btn = $('btnStorageSave');
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api('/api/settings/storage/save', {
+      method: 'POST',
+      body: JSON.stringify({ mode, uri }),
+    });
+    state.storage = { ...state.storage, ...data };
+    state.storage.storageTouched = false; // saved → follow the server again
+    if ($('storageUri')) $('storageUri').value = '';
+    toast(
+      mode === 'clinic'
+        ? 'Saved — patient data now goes to your clinic database'
+        : 'Saved — using the default Nomi database',
+      'ok'
+    );
+    await loadHealth();
+  } catch (err) {
+    toast(err.message, 'danger');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+  // A successful save re-syncs the radios to the saved mode; a failed one keeps
+  // whatever the clinic had selected so they can fix the URI and retry.
+  await loadStorage({ syncRadios: Boolean(state.storage.mode === mode) });
+}
+
+async function resetStorage() {
+  const ok = window.confirm(
+    'Clear the stored connection string and go back to the default Nomi database?'
+  );
+  if (!ok) return;
+  try {
+    const data = await api('/api/settings/storage/reset', { method: 'POST', body: JSON.stringify({}) });
+    state.storage = { ...state.storage, ...data };
+    state.storage.storageTouched = false;
+    if ($('storageUri')) $('storageUri').value = '';
+    toast('Storage reset to the default database', 'ok');
+    await loadHealth();
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+  await loadStorage({ syncRadios: true });
+}
+
+function wireSettings() {
+  $('storageOptions')?.addEventListener('change', () => {
+    state.storage.storageTouched = true;
+    renderStorage({ syncRadios: false });
+  });
+  $('btnStorageTest')?.addEventListener('click', testStorage);
+  $('btnStorageSave')?.addEventListener('click', saveStorage);
+  $('btnStorageReset')?.addEventListener('click', resetStorage);
+}
+
 // ------------------------------ init ------------------------------
 async function init() {
   wireShell();
@@ -3210,6 +3402,7 @@ async function init() {
   wirePresets();
   wireAgents();
   wireIngestion();
+  wireSettings();
   initVoice();
   wireVoice();
   wireTestSay();
@@ -3225,6 +3418,7 @@ async function init() {
   updateHeroTags();
 
   await loadHealth();
+  await loadStorage({ syncRadios: true });
   await loadScenarios();
   await loadVoiceStatus();
   await loadHistory();

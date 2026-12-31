@@ -58,6 +58,11 @@
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.4-2.9 7.4-7 9-4.1-1.6-7-4.6-7-9V6l7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
             <span>Safety &amp; Audit</span>
           </button>
+          <button class="nav-item tab" data-tab="settings" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" /></svg>
+            <span>Settings</span>
+            <em class="nav-badge hidden" id="navStorageBadge">Clinic DB</em>
+          </button>
         </nav>
 
         <div class="side-status">
@@ -601,6 +606,64 @@
               <span class="hint">Editable · clinic instructions, questions, rules &amp; notification prefs</span>
             </div>
             <div id="agentCustom" class="agent-grid"></div>
+          </section>
+
+          <!-- ======================= VIEW: SETTINGS ======================= -->
+          <section id="tab-settings" class="panel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Data storage</h3>
+                  <span class="hint">Bring Your Own Database — route patient data to your own MongoDB</span>
+                </div>
+                <div class="row-actions">
+                  <span id="storageStatusPill" class="pill pill-muted">Default DB</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="storage-options" id="storageOptions">
+                  <label class="storage-option">
+                    <input type="radio" name="storageMode" value="default" checked />
+                    <span class="storage-option-body">
+                      <strong>Default Nomi DB <em class="pill pill-ok">recommended for demo</em></strong>
+                      <span class="hint">Patients, calls and batches stay in Nomi's database. Nothing to configure.</span>
+                    </span>
+                  </label>
+                  <label class="storage-option">
+                    <input type="radio" name="storageMode" value="clinic" />
+                    <span class="storage-option-body">
+                      <strong>Clinic-owned DB (Bring Your Own Database)</strong>
+                      <span class="hint">Patient, call, batch, escalation and webhook records go to your MongoDB. Calling agents and templates stay with Nomi.</span>
+                    </span>
+                  </label>
+                </div>
+
+                <div id="clinicDbFields" class="storage-fields hidden">
+                  <div class="field field-wide">
+                    <label for="storageUri">MongoDB connection string</label>
+                    <input id="storageUri" type="password" autocomplete="new-password" spellcheck="false"
+                      placeholder="mongodb+srv://user:password@cluster0.mongodb.net/clinic" />
+                    <span class="hint" id="storageUriMasked"></span>
+                  </div>
+                  <div class="row-actions">
+                    <button id="btnStorageTest" class="btn btn-ghost" type="button">Test Connection</button>
+                  </div>
+                </div>
+
+                <div id="storageMessage" class="hint storage-message"></div>
+
+                <div class="row-actions storage-actions">
+                  <button id="btnStorageSave" class="btn btn-primary" type="button">Save</button>
+                  <button id="btnStorageReset" class="btn btn-ghost btn-sm" type="button" title="Clear the stored URI and go back to the default DB">Reset</button>
+                  <span class="hint" id="storageHint"></span>
+                </div>
+
+                <p class="hint storage-note">
+                  Patient and call data will be stored in your database. Calling agents and templates stay in
+                  Nomi's database. Credentials are encrypted at rest.
+                </p>
+              </div>
+            </div>
           </section>
 
           <!-- ======================= VIEW 3: CALL HISTORY ======================= -->

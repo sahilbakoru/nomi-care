@@ -1,7 +1,5 @@
 // Fans an escalation out to every channel/role chosen by the routing matrix and
 // records exactly what was sent (real or mock) on the Call + Escalation docs.
-import { Call } from '../models/Call.js';
-import { Escalation } from '../models/Escalation.js';
 import { emit } from './eventBus.js';
 import { sendSms } from './sms.js';
 import { sendSlackAlert } from './slack.js';
@@ -9,6 +7,11 @@ import { sendNurseAlertEmail, sendCleanSummaryEmail, maskPhone } from './email.j
 import { resolveRouting } from './routing.js';
 import { buildActionUrl } from './magicLink.js';
 import { interpolateTemplate, buildVariableContext } from '../utils/variables.js';
+
+import { resolveModel } from './tenantDb.js';
+
+const Call = resolveModel('Call');
+const Escalation = resolveModel('Escalation');
 
 export function fillTemplate(template, vars) {
   return String(template || '').replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? 'unknown');

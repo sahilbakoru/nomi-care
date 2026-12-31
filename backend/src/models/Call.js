@@ -140,4 +140,12 @@ const callSchema = new Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
+export { callSchema };
+
+// Register the Call schema on a tenant connection (clinic-owned database).
+export function registerCallModel(conn) {
+  return conn.models.Call || conn.model('Call', callSchema);
+}
+
+// Default-connection model — kept for one-off scripts (seed/cleanup).
 export const Call = mongoose.models.Call || mongoose.model('Call', callSchema);

@@ -1,7 +1,4 @@
-import { Call } from '../models/Call.js';
-import { Patient } from '../models/Patient.js';
 import { Scenario } from '../models/Scenario.js';
-import { Escalation } from '../models/Escalation.js';
 import { config } from '../config.js';
 import { normalizeAnswer, evaluateRedFlags } from '../rules/redFlags.js';
 import { emit } from '../services/eventBus.js';
@@ -12,6 +9,12 @@ import {
 } from '../services/notifications.js';
 import { getRescheduleSlots, createBooking } from '../services/calcom.js';
 import { updatePatientMemoryAfterCall } from '../services/patientMemory.js';
+
+import { resolveModel } from '../services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
+const Escalation = resolveModel('Escalation');
 
 export const TOOL_DEFINITIONS = [
   {
@@ -591,5 +594,4 @@ export async function executeTool(callId, name, args = {}) {
 
   return { ok: false, error: `Unknown tool: ${name}` };
 }
-
 

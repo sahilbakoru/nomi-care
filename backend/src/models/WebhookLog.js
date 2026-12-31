@@ -14,5 +14,13 @@ const webhookLogSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
+export { webhookLogSchema };
+
+// Register the WebhookLog schema on a tenant connection (clinic-owned database).
+export function registerWebhookLogModel(conn) {
+  return conn.models.WebhookLog || conn.model('WebhookLog', webhookLogSchema);
+}
+
+// Default-connection model — kept for one-off scripts (seed/cleanup).
 export const WebhookLog =
   mongoose.models.WebhookLog || mongoose.model('WebhookLog', webhookLogSchema);

@@ -2434,6 +2434,80 @@ input[type='range'] {
   .row-remove { justify-self: end; }
 }
 
+/* ============================================================================
+   Settings — Data storage (Bring Your Own Database)
+   ========================================================================== */
+
+.storage-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.storage-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.storage-option:hover { border-color: var(--border-strong); }
+
+.storage-option:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  background: var(--accent-soft);
+}
+
+.storage-option input[type='radio'] {
+  margin-top: 3px;
+  accent-color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.storage-option-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.storage-option-body strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.storage-option-body .pill { font-size: 10.5px; }
+.storage-option-body .hint { line-height: 1.45; }
+
+.storage-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  margin-bottom: 14px;
+}
+
+.storage-fields input[type='password'] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.storage-message { min-height: 18px; margin-bottom: 10px; }
+.wl-ok { color: var(--ok-ink); font-weight: 600; }
+.storage-option-body .pill { text-transform: none; letter-spacing: 0; }
+.storage-actions { margin-top: 4px; }
+.storage-note {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  line-height: 1.5;
+}
+
 
 
 

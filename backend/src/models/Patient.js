@@ -37,4 +37,13 @@ const patientSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
+export { patientSchema };
+
+// Register this schema on any Mongoose connection (the tenant router uses it to
+// serve Patient from a clinic-owned database). Returns the bound model.
+export function registerPatientModel(conn) {
+  return conn.models.Patient || conn.model('Patient', patientSchema);
+}
+
+// Default-connection model — kept for one-off scripts (seed/cleanup).
 export const Patient = mongoose.models.Patient || mongoose.model('Patient', patientSchema);

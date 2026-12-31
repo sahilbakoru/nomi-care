@@ -1,14 +1,17 @@
 // Nurse Action Page API (signed magic links, no login) + dashboard helpers.
 import express from 'express';
-import { Call } from './models/Call.js';
-import { Patient } from './models/Patient.js';
 import { Scenario } from './models/Scenario.js';
-import { Escalation } from './models/Escalation.js';
 import { config } from './config.js';
 import { verifyToken, buildActionUrl } from './services/magicLink.js';
 import { getRescheduleSlots, createBooking } from './services/calcom.js';
 import { maskPhone, maskEmail } from './services/email.js';
 import { emit } from './services/eventBus.js';
+
+import { resolveModel } from './services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
+const Escalation = resolveModel('Escalation');
 
 export const actionRouter = express.Router();
 

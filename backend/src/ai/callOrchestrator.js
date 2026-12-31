@@ -1,5 +1,3 @@
-import { Call } from '../models/Call.js';
-import { Patient } from '../models/Patient.js';
 import { Scenario } from '../models/Scenario.js';
 import { config, isDeepSeekConfigured } from '../config.js';
 import { TOOL_DEFINITIONS, executeTool, ALLOWED_VALUES, allowedValuesForQuestion } from './tools.js';
@@ -15,6 +13,11 @@ import {
   memoryDebugString,
   MEMORY_PROMPT_RULES,
 } from '../services/patientMemory.js';
+
+import { resolveModel } from '../services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
 
 const FINAL_STATUSES = ['completed', 'escalated', 'failed', 'no_answer'];
 
@@ -89,7 +92,6 @@ const GREETING_WITH_REASON =
   'Hi {{patient_name}}, this is Nomi, an AI assistant calling from {{clinic_name}} about {{reason}}. Is now an okay time? {{first_question}}';
 const GREETING_NO_REASON =
   'Hi {{patient_name}}, this is Nomi, an AI assistant calling from {{clinic_name}}. Is now an okay time? {{first_question}}';
-
 
 export function buildSystemPrompt(scenario, patient, call, memoryBlock = '') {
   // LAYER 2 + LAYER 3 read from the variable context; LAYER 1 never does.
@@ -454,7 +456,6 @@ async function runLlmTurn(callId) {
 
   return String(assistantMsg?.content || '').trim();
 }
-
 
 const emitTool = (callId, name, args, result) =>
   emit(callTopic(callId), { type: 'tool', name, args, result });

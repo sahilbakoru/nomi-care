@@ -10,9 +10,12 @@
 
 import 'dotenv/config';
 import mongoose from 'mongoose';
-import { Patient } from '../src/models/Patient.js';
-import { Call } from '../src/models/Call.js';
 import { normalizePhone } from '../src/utils/phone.js';
+
+import { resolveModel } from '../src/services/tenantDb.js';
+
+const Patient = resolveModel('Patient');
+const Call = resolveModel('Call');
 
 const APPLY = process.argv.includes('--apply');
 const FINAL_STATUSES = ['completed', 'escalated', 'failed', 'no_answer'];
