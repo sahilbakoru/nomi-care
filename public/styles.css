@@ -2435,6 +2435,212 @@ input[type='range'] {
 }
 
 /* ============================================================================
+   Command center — landing hero, pill quick-start cards, docked prompt bar
+   ========================================================================== */
+
+.cc-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 42px 16px 26px;
+}
+
+.cc-wave {
+  color: var(--accent);
+  line-height: 0;
+  margin-bottom: 6px;
+  filter: drop-shadow(0 6px 16px rgba(109, 91, 246, 0.25));
+}
+
+.cc-title {
+  font-size: clamp(26px, 3.4vw, 40px);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  font-weight: 720;
+  margin: 0;
+  color: var(--ink);
+}
+
+.cc-brand { color: var(--accent); }
+
+.cc-sub {
+  margin: 4px 0 0;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+
+/* Returning-patient cue under the hero */
+.memory-cue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 30px;
+  margin-top: 10px;
+}
+
+.memory-cue .memory-flag { padding: 0; }
+.memory-cue .memory-returning,
+.memory-cue .memory-first { padding: 6px 12px; }
+.memory-cue-text {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Quick-start cards → horizontal pills (icon | title over meta) */
+.preset-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  row-gap: 2px;
+  align-items: center;
+  padding: 12px 18px;
+  border-radius: 26px;
+  box-shadow: var(--shadow-sm);
+}
+
+.preset-card .preset-icon { grid-row: 1 / span 2; width: 38px; height: 38px; border-radius: 50%; }
+.preset-card strong { grid-column: 2; line-height: 1.25; }
+.preset-card .preset-meta { grid-column: 2; line-height: 1.3; overflow-wrap: anywhere; }
+.preset-card .preset-cta { display: none; }
+
+/* Collapsible manual call setup */
+.setup-details { margin-bottom: 4px; }
+
+.setup-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+  padding: 4px 2px 12px;
+}
+
+.setup-summary::-webkit-details-marker { display: none; }
+.setup-summary strong { font-size: 13.5px; font-weight: 650; display: block; }
+.setup-summary .hint { display: block; }
+
+.setup-chev {
+  color: var(--accent);
+  font-size: 13px;
+  line-height: 1;
+  width: 12px;
+  text-align: center;
+  transition: transform 0.16s ease;
+}
+
+.setup-details[open] .setup-chev { transform: rotate(90deg); }
+
+.setup-details .form-grid { padding-top: 4px; }
+
+/* Docked prompt bar */
+#simEmpty { padding-bottom: 84px; } /* keeps the last row clear of the docked bar */
+
+.prompt-dock-wrap {
+  position: sticky;
+  bottom: 10px;
+  margin: 22px auto 6px;
+  max-width: 860px;
+  padding: 16px 0 10px;
+  /* soft fade so content scrolling underneath stays readable */
+  background: linear-gradient(to top, var(--bg) 62%, rgba(244, 247, 251, 0));
+}
+
+.prompt-dock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.1);
+  backdrop-filter: blur(10px);
+}
+
+.prompt-dock:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-ring), 0 12px 32px rgba(15, 23, 42, 0.1);
+}
+
+.prompt-attach {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  line-height: 0;
+  flex: 0 0 auto;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.prompt-attach:hover { background: var(--accent-soft); color: var(--accent); }
+
+.prompt-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 14.5px;
+  color: var(--ink);
+  padding: 6px 2px;
+}
+
+.prompt-input::placeholder { color: var(--muted); }
+
+.prompt-send {
+  appearance: none;
+  border: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+  line-height: 0;
+  transition: background 0.14s ease, transform 0.14s ease;
+}
+
+.prompt-send:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-1px); }
+.prompt-send:disabled { opacity: 0.55; cursor: default; }
+
+.prompt-hint {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 8px;
+  padding: 0 12px;
+}
+
+@media (max-width: 1080px) {
+  .preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 720px) {
+  .preset-grid { grid-template-columns: 1fr; }
+  .cc-hero { padding: 26px 8px 18px; }
+  .prompt-dock-wrap { bottom: 8px; }
+}
+
+/* ============================================================================
    Settings — Data storage (Bring Your Own Database)
    ========================================================================== */
 

@@ -50,6 +50,8 @@ const state = {
   // cross-call patient memory (Live Simulator badge)
   callMemory: { used: false, priorCallCount: 0, summary: '' },
   patientMemory: null,
+  // returning-patient cue shown on the command-center landing
+  preCallMemory: null,
   // Phase A — clinic platform layer
   agents: { templates: [], agents: [], loaded: false },
   editingAgentId: null,
@@ -82,6 +84,7 @@ const ANSWER_LABELS = {
 const SIM_DEFAULTS = {
   post_surgery: {
     name: 'Rakesh Kumar',
+    phone: '+919800000001',
     caregiver: '+919800000002',
     reason: 'hernia surgery yesterday',
     procedure: 'hernia repair',
@@ -89,6 +92,7 @@ const SIM_DEFAULTS = {
   },
   clinic_prep: {
     name: 'Anita Rao',
+    phone: '+919800000004',
     caregiver: '',
     reason: 'blood test tomorrow 9am',
     procedure: '',
@@ -96,6 +100,7 @@ const SIM_DEFAULTS = {
   },
   caregiver_checkin: {
     name: 'Mr. Sharma',
+    phone: '+919800000005',
     caregiver: '+919800000006',
     reason: 'lives alone daily check',
     procedure: '',
@@ -114,6 +119,7 @@ const PRESETS = {
   rakesh: {
     scenarioKey: 'post_surgery',
     name: 'Rakesh Kumar',
+    phone: '+919800000001',
     caregiver: '+919800000002',
     reason: 'hernia surgery yesterday',
     procedure: 'hernia repair',
@@ -122,6 +128,7 @@ const PRESETS = {
   meera: {
     scenarioKey: 'post_surgery',
     name: 'Meera Nair',
+    phone: '+919800000003',
     caregiver: '',
     reason: 'knee replacement 2 days ago',
     procedure: 'knee replacement',
@@ -130,6 +137,7 @@ const PRESETS = {
   anita: {
     scenarioKey: 'clinic_prep',
     name: 'Anita Rao',
+    phone: '+919800000004',
     caregiver: '',
     reason: 'blood test tomorrow 9am',
     procedure: '',
@@ -138,6 +146,7 @@ const PRESETS = {
   sharma: {
     scenarioKey: 'caregiver_checkin',
     name: 'Mr. Sharma',
+    phone: '+919800000005',
     caregiver: '+919800000006',
     reason: 'lives alone daily check',
     procedure: '',
@@ -446,18 +455,229 @@ async function loadScenarios() {
   renderAnswers();
 }
 
-function applySetup({ scenarioKey, name, caregiver, reason, procedure, testName } = {}) {
+function applySetup({ scenarioKey, name, phone, caregiver, reason, procedure, testName } = {}) {
   const select = $('simScenario');
   if (scenarioKey) {
     state.scenarioKey = scenarioKey;
     if ([...select.options].some((o) => o.value === scenarioKey)) select.value = scenarioKey;
   }
   if (name !== undefined) $('simName').value = name;
+  if (phone !== undefined && $('simPhone')) $('simPhone').value = phone;
   if (caregiver !== undefined) $('simCaregiver').value = caregiver;
   if (reason !== undefined) $('simReason').value = reason;
   if (procedure !== undefined && $('simProcedure')) $('simProcedure').value = procedure;
   if (testName !== undefined && $('simTestName')) $('simTestName').value = testName;
   renderAnswers();
+  // Returning-patient cue for whoever is about to be called.
+  lookupPreCallMemory($('simPhone')?.value.trim());
+}
+
+// ------------------------------ command center (landing ↔ live) ------------------------------
+function showLiveWorkspace() {
+  $('simEmpty').classList.add('hidden');
+  $('simView').classList.remove('hidden');
+}
+
+function showLanding() {
+  $('simView').classList.add('hidden');
+  $('simEmpty').classList.remove('hidden');
+  dockVoiceBar();
+  lookupPreCallMemory($('simPhone')?.value.trim());
+}
+
+// "Back to start" in the live hero: close the call view and go back to the
+// command center (the transcript stays in Call History).
+function backToLanding() {
+  resetSimState();
+  showLanding();
+}
+
+// ------------------------------ returning-patient cue ------------------------------
+function normalizeCallMemory(data) {
+  if (!data || data.ok === false) {
+    return { found: false, priorCount: 0, lastOutcome: '', lastSummary: '', name: '' };
+  }
+  const p = data.patient || {};
+  const mem = data.memory || {};
+  const priorCount = Math.max(
+    Number(mem.totalCalls || p.totalCalls || 0),
+    Number(mem.priorCallCount || 0),
+    (data.recentCalls || []).length
+  );
+  return {
+    found: Boolean(data.found !== false && (data.patient || priorCount)),
+    priorCount,
+    lastOutcome: p.lastOutcome || '',
+    lastSummary: p.lastCallSummary || '',
+    name: p.name || '',
+  };
+}
+
+let preCallSeq = 0;
+
+// Looks the phone up before/at call start so the landing and the live header can
+// say "Returning patient · N prior calls" (or "First call for this patient").
+async function lookupPreCallMemory(phone) {
+  const seq = ++preCallSeq;
+  const normalized = String(phone || '').trim();
+  if (!normalized) {
+    state.preCallMemory = null;
+    renderPreCallMemory();
+    return null;
+  }
+  try {
+    const data = await api(`/api/patients/by-phone/${encodeURIComponent(normalized)}`);
+    if (seq !== preCallSeq) return state.preCallMemory;
+    state.preCallMemory = normalizeCallMemory(data);
+  } catch {
+    if (seq !== preCallSeq) return state.preCallMemory;
+    state.preCallMemory = null;
+  }
+  renderPreCallMemory();
+  return state.preCallMemory;
+}
+
+function renderPreCallMemory() {
+  const node = $('preCallMemory');
+  if (!node) return;
+  const m = state.preCallMemory;
+  if (!m) {
+    node.innerHTML = '';
+    return;
+  }
+  if (m.priorCount > 0) {
+    node.innerHTML = `<span class="memory-flag memory-returning"><span class="memory-dot"></span>Returning patient · ${esc(
+      m.priorCount
+    )} prior call${m.priorCount === 1 ? '' : 's'}</span>${
+      m.lastOutcome
+        ? `<span class="pill ${memoryTone(m.lastOutcome)}">Last: ${esc(prettyStatus(m.lastOutcome))}</span>`
+        : ''
+    }${
+      m.lastSummary ? `<span class="memory-cue-text">${esc(m.lastSummary.slice(0, 110))}</span>` : ''
+    }`;
+    return;
+  }
+  const who = $('simName')?.value.trim() || m.name || 'this patient';
+  node.innerHTML = `<span class="memory-flag memory-first">First call for ${esc(who)}</span>`;
+}
+
+function renderLiveMemoryPill() {
+  const pill = $('liveMemoryPill');
+  if (!pill) return;
+  const mem = state.callMemory || {};
+  const pre = state.preCallMemory || {};
+  // Prefer the memory-window count returned by the call API so the pill matches
+  // the "Patient memory" card next to it; fall back to the pre-call lookup.
+  const count = Number(mem.priorCallCount || 0) || Number(pre.priorCount || 0);
+  if (count > 0) {
+    pill.textContent = `Returning patient · ${count} prior call${count === 1 ? '' : 's'}`;
+    pill.className = 'pill pill-info';
+    return;
+  }
+  if (state.callId) {
+    pill.textContent = 'First call for this patient';
+    pill.className = 'pill pill-muted';
+    return;
+  }
+  pill.className = 'pill pill-muted hidden';
+}
+
+// ------------------------------ prompt bar (rule-based intents) ------------------------------
+const PROMPT_SCENARIO_RULES = [
+  {
+    scenarioKey: 'clinic_prep',
+    re: /\b(clinic\s*prep|fasting|fasted|blood\s*test|test\s*tomorrow|reschedul\w*)\b/i,
+  },
+  {
+    scenarioKey: 'caregiver_checkin',
+    re: /\b(caregiver|meds?|pills?|medicines?|steady|unsteady|dizz\w*|lives?\s*alone)\b/i,
+  },
+  {
+    scenarioKey: 'post_surgery',
+    re: /\b(post[-\s]?surgery|post[-\s]?op|surgery|operation|fever|wound|swelling|pain|recovery)\b/i,
+  },
+];
+
+// Keyword-only resolver (no LLM): "fever check for Rakesh" → post_surgery + Rakesh.
+// Returns something applySetup() understands, or null when nothing matches.
+function resolvePromptIntent(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+
+  const rule = PROMPT_SCENARIO_RULES.find((r) => r.re.test(text));
+  const known = Object.entries(PRESETS).find(([, p]) =>
+    p.name
+      .toLowerCase()
+      .replace(/^mr\.?\s+/, '')
+      .split(/\s+/)
+      .some((part) => part.length >= 4 && lower.includes(part))
+  );
+
+  const scenarioKey = rule?.scenarioKey || (known ? known[1].scenarioKey : '');
+  if (!scenarioKey) return null;
+
+  const defaults = SIM_DEFAULTS[scenarioKey] || {};
+  const namedPreset = known && known[1].scenarioKey === scenarioKey ? known[1] : null;
+  const forMatch = text.match(/\bfor\s+([A-Za-z][A-Za-z. ]{1,30})/i);
+  const explicitName = forMatch
+    ? forMatch[1].replace(/\b(call|check|please|now|today)\b/gi, '').trim()
+    : '';
+
+  const name = namedPreset?.name || explicitName || defaults.name || 'Patient';
+
+  return {
+    scenarioKey,
+    name: name.slice(0, 60),
+    phone: namedPreset?.phone || defaults.phone || '+919800000001',
+    reason: defaults.reason || '',
+    procedure: defaults.procedure || '',
+    testName: defaults.testName || '',
+    caregiver: namedPreset?.caregiver || (explicitName ? '' : defaults.caregiver || ''),
+  };
+}
+
+async function submitPrompt(e) {
+  if (e && typeof e.preventDefault === 'function') e.preventDefault();
+  const input = $('promptInput');
+  const raw = (input?.value || '').trim();
+  if (!raw) {
+    toast('Type a request — e.g. "fever check for Rakesh", or pick a card above', 'warn');
+    return;
+  }
+  const intent = resolvePromptIntent(raw);
+  if (!intent) {
+    toast(
+      `Couldn't match “${raw}”. Try “post-surgery fever check for Rakesh”, “clinic prep for Anita” or “caregiver check for Mr. Sharma”.`,
+      'warn'
+    );
+    return;
+  }
+  if (input) input.value = '';
+  applySetup(intent);
+  toast(`Starting ${scenarioLabel(intent.scenarioKey)} for ${intent.name}`, 'info');
+  await startCall();
+}
+
+async function importCsvFromPrompt(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const ok = await importBatch({ csvText: text, name: file.name.replace(/\.csv$/i, '') });
+    if (ok !== false) switchTab('batch'); // land on Today's List with the new batch
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+function wirePromptBar() {
+  $('promptForm')?.addEventListener('submit', submitPrompt);
+  $('btnPromptAttach')?.addEventListener('click', () => $('promptCsv')?.click());
+  $('promptCsv')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    await importCsvFromPrompt(file);
+    e.target.value = '';
+  });
 }
 
 function wirePresets() {
@@ -477,6 +697,7 @@ function wireSimulator() {
   $('btnHeroNewCall').addEventListener('click', startCall);
   $('cfNewCall').addEventListener('click', startCall);
   $('btnEndCall').addEventListener('click', endCall);
+  if ($('btnBackToLanding')) $('btnBackToLanding').addEventListener('click', backToLanding);
   if ($('btnMemoryDemo')) $('btnMemoryDemo').addEventListener('click', runMemoryDemo);
   $('cfAudit').addEventListener('click', () => {
     if (state.callId) openCallModal(state.callId);
@@ -494,6 +715,12 @@ function wireSimulator() {
     state.scenarioKey = key;
     renderAnswers();
   });
+
+  // Editing the phone (manually or via "for <name>" in the prompt bar) refreshes
+  // the returning-patient cue.
+  if ($('simPhone')) {
+    $('simPhone').addEventListener('change', () => lookupPreCallMemory($('simPhone').value.trim()));
+  }
 }
 
 // The single #voiceBar node is docked into the visible host (setup card or live hero).
@@ -616,7 +843,7 @@ async function startCall() {
     };
     const payload = {
       name: patientName,
-      phone: '+919800000001',
+      phone: ($('simPhone')?.value || '').trim() || '+919800000001',
       caregiverPhone: $('simCaregiver').value.trim(),
       scenarioKey,
       reason: $('simReason').value.trim(),
@@ -648,8 +875,8 @@ async function startCall() {
     };
     state.patientMemory = data.patient || null;
 
-    $('simEmpty').classList.add('hidden');
-    $('simView').classList.remove('hidden');
+    // Landing (hero / quick-start / prompt dock) → rich live workspace.
+    showLiveWorkspace();
 
     startTimer();
     dockVoiceBar();
@@ -1557,6 +1784,7 @@ function wireTestSay() {
 function renderSim() {
   renderHero();
   renderCallFooter();
+  renderLiveMemoryPill();
   renderMemory();
   renderAnswers();
   renderFlags();
@@ -2020,8 +2248,10 @@ async function importBatch(payload) {
     );
     await loadBatch();
     subscribeBatchStream(data.batchId);
+    return true;
   } catch (err) {
     toast(err.message, 'danger');
+    return false;
   }
 }
 
@@ -3403,6 +3633,7 @@ async function init() {
   wireAgents();
   wireIngestion();
   wireSettings();
+  wirePromptBar();
   initVoice();
   wireVoice();
   wireTestSay();
@@ -3425,6 +3656,8 @@ async function init() {
 
   setHistoryFilterPills();
   renderHero();
+  // Returning-patient cue for the default demo patient on the landing.
+  lookupPreCallMemory($('simPhone')?.value.trim());
 }
 
 init();

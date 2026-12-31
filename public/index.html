@@ -110,37 +110,21 @@
           <section id="tab-simulator" class="panel is-active">
             <!-- ---------- empty state ---------- -->
             <div id="simEmpty">
-              <div class="card hero-welcome">
-                <div class="hero-copy">
-                  <span class="eyebrow">Ready when you are</span>
-                  <h2>What should Nomi check today?</h2>
-                  <p>
-                    Start a live AI care call in text or voice, or load a patient list and let Nomi work
-                    through it. Deterministic rules — never the model — decide what gets escalated.
-                  </p>
-                </div>
-                <div class="hero-art">
-                  <img
-                    id="heroLogo"
-                    src="/logo.png"
-                    alt="Nomi Care"
-                    onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"
-                  />
-                  <span class="hero-logo-fallback" style="display: none" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="76" height="76" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M12 3.2v2" />
-                      <rect x="5" y="5.6" width="14" height="11" rx="4.2" />
-                      <path d="M9.6 10.8h.01M14.4 10.8h.01M9.6 13.9c1.5 1.2 3.4 1.2 4.9 0" />
-                      <path d="M2.6 12.4v2.4a1.6 1.6 0 0 0 3.2 0v-1.2" />
-                      <path d="M21.4 12.4v2.4a1.6 1.6 0 0 1-3.2 0v-1.2" />
-                    </svg>
-                  </span>
-                </div>
-              </div>
-
-              <div class="section-head">
-                <h3>Quick start</h3>
-                <span class="hint">Pick a demo patient — Nomi greets them and asks the first question</span>
+              <!-- command-center hero -->
+              <div class="cc-hero" id="simHero">
+                <span class="cc-wave" aria-hidden="true">
+                  <svg viewBox="0 0 60 40" width="72" height="46" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+                    <path d="M6 17v6" />
+                    <path d="M15 12v16" />
+                    <path d="M24 6v28" />
+                    <path d="M33 10v20" />
+                    <path d="M42 14v12" />
+                    <path d="M51 18v4" />
+                  </svg>
+                </span>
+                <h2 class="cc-title">What should <span class="cc-brand">Nomi</span> check today?</h2>
+                <p class="cc-sub">Start a live AI care call or choose a scenario to begin.</p>
+                <div id="preCallMemory" class="memory-cue"></div>
               </div>
 
               <div class="preset-grid" id="presetSkeletons">
@@ -191,6 +175,14 @@
                   <span class="hint">No Twilio number required — runs in the simulator</span>
                 </div>
                 <div class="card-body">
+                  <details class="setup-details" id="setupDetails">
+                    <summary class="setup-summary">
+                      <span class="setup-chev" aria-hidden="true">▸</span>
+                      <span>
+                        <strong>Scenario, patient &amp; variables</strong>
+                        <span class="hint">Expand to override the demo defaults before starting</span>
+                      </span>
+                    </summary>
                   <div class="form-grid">
                     <div class="field">
                       <label for="simScenario">Scenario</label>
@@ -203,6 +195,10 @@
                     <div class="field">
                       <label for="simName">Patient name</label>
                       <input id="simName" type="text" value="Rakesh Kumar" />
+                    </div>
+                    <div class="field">
+                      <label for="simPhone">Patient phone</label>
+                      <input id="simPhone" type="tel" value="+919800000001" placeholder="+91…" />
                     </div>
                     <div class="field">
                       <label for="simCaregiver">Caregiver phone (optional)</label>
@@ -221,6 +217,7 @@
                       <input id="simTestName" type="text" value="" placeholder="e.g. blood test" />
                     </div>
                   </div>
+                  </details>
 
                   <div class="setup-actions">
                     <button id="btnStartCall" class="btn btn-primary btn-lg" type="button">Start New Call</button>
@@ -285,6 +282,23 @@
                   <div><strong>Rules route the alert</strong><p>SMS · Email · Slack · Cal.com reschedule, then nurse review.</p></div>
                 </div>
               </div>
+
+              <!-- bottom-docked prompt bar -->
+              <div class="prompt-dock-wrap" id="promptDock">
+                <form class="prompt-dock" id="promptForm" autocomplete="off">
+                  <button id="btnPromptAttach" class="prompt-attach" type="button" aria-label="Import patients from a CSV file" title="Import patients from a CSV file">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.3 20.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8" /></svg>
+                  </button>
+                  <input id="promptInput" class="prompt-input" type="text" placeholder="Or type your own request..." aria-label="Describe the call you want Nomi to make" />
+                  <button id="btnPromptSend" class="prompt-send" type="submit" aria-label="Start this call" title="Start this call">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.8l10-6.8a1 1 0 0 0 0-1.6l-10-6.8A1 1 0 0 0 8 5.2Z" /></svg>
+                  </button>
+                </form>
+                <div class="prompt-hint">
+                  Try “post-surgery fever check for Rakesh”, “clinic prep for Anita” or “caregiver check for Mr. Sharma” — or attach a CSV to start a batch.
+                </div>
+                <input id="promptCsv" type="file" accept=".csv,text/csv" class="hidden-input" />
+              </div>
             </div>
 
             <!-- ---------- active call ---------- -->
@@ -304,6 +318,7 @@
                       <span class="tag tag-muted hidden" id="liveTestTag"></span>
                       <span class="tag tag-muted" id="liveCaregiverTag">caregiver —</span>
                       <span class="pill pill-muted hidden" id="liveNotifyPill"></span>
+                      <span class="pill pill-muted hidden" id="liveMemoryPill"></span>
                     </div>
                   </div>
                 </div>
@@ -320,6 +335,7 @@
                   <div class="live-actions">
                     <button id="btnEndCall" class="btn btn-dark" type="button">End &amp; Close Call</button>
                     <button id="btnHeroNewCall" class="btn btn-ghost" type="button">New Call</button>
+                    <button id="btnBackToLanding" class="btn btn-ghost" type="button" title="Close this call and go back to the command center">Back to start</button>
                   </div>
                   <div id="voiceHostLive" class="voice-host"></div>
                 </div>
