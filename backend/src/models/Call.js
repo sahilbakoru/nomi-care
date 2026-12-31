@@ -110,6 +110,9 @@ const callSchema = new Schema({
   currentStep: { type: Number, default: 0 },
   reason: { type: String, default: '', maxlength: 200 },
   language: { type: String, default: 'en-IN' },
+  // {{variables}} for this call (procedure, test_name, ward, …). Merged over the
+  // patient's stored variables when the prompt / greeting / escalation is built.
+  variables: { type: Schema.Types.Mixed, default: {} },
   startedAt: { type: Date, default: null },
   endedAt: { type: Date, default: null },
   outcome: { type: String, default: '' },

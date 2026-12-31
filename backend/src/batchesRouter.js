@@ -81,6 +81,7 @@ batchesRouter.post('/api/batches/import', async (req, res) => {
       mode: runMode,
       gapSeconds: 3,
       total: 0,
+      source: 'csv',
     });
 
     const scenarioKeys = new Set(
@@ -110,6 +111,27 @@ batchesRouter.post('/api/batches/import', async (req, res) => {
         // Simulate mode never dials, so numbers count as verified.
         verified: runMode === 'simulate' ? true : phoneVerified,
       });
+
+      // Email + any extra CSV columns (procedure, test_name, surgery_date, …) are
+      // kept on the patient so {{variables}} resolve for this person.
+      let patientDirty = false;
+      if (row.email && patient.email !== row.email) {
+        patient.email = row.email;
+        patientDirty = true;
+      }
+      if (patient.source !== 'csv') {
+        patient.source = 'csv';
+        patientDirty = true;
+      }
+      const rowVars = row.variables && Object.keys(row.variables).length ? row.variables : null;
+      if (rowVars) {
+        const merged = { ...(patient.variables || {}), ...rowVars };
+        if (JSON.stringify(merged) !== JSON.stringify(patient.variables || {})) {
+          patient.variables = merged;
+          patientDirty = true;
+        }
+      }
+      if (patientDirty) await patient.save();
 
       let status = 'queued';
       let skipReason = '';
@@ -145,6 +167,8 @@ batchesRouter.post('/api/batches/import', async (req, res) => {
         status,
         reason: row.reason || '',
         language: row.language || 'en-IN',
+        // {{variables}} available to the agent for this row.
+        variables: row.variables || {},
         outcome: skipReason ? status : '',
         auditEvents,
       });

@@ -50,6 +50,11 @@ const state = {
   // cross-call patient memory (Live Simulator badge)
   callMemory: { used: false, priorCallCount: 0, summary: '' },
   patientMemory: null,
+  // Phase A — clinic platform layer
+  agents: { templates: [], agents: [], loaded: false },
+  editingAgentId: null,
+  webhookSecret: 'nomi-demo-secret',
+  activeVariables: {},
 };
 
 const ANSWER_LABELS = {
@@ -62,9 +67,33 @@ const ANSWER_LABELS = {
 };
 
 const SIM_DEFAULTS = {
-  post_surgery: { name: 'Rakesh Kumar', caregiver: '+919800000002', reason: 'hernia surgery yesterday' },
-  clinic_prep: { name: 'Anita Rao', caregiver: '', reason: 'blood test tomorrow 9am' },
-  caregiver_checkin: { name: 'Mr. Sharma', caregiver: '+919800000006', reason: 'lives alone daily check' },
+  post_surgery: {
+    name: 'Rakesh Kumar',
+    caregiver: '+919800000002',
+    reason: 'hernia surgery yesterday',
+    procedure: 'hernia repair',
+    testName: '',
+  },
+  clinic_prep: {
+    name: 'Anita Rao',
+    caregiver: '',
+    reason: 'blood test tomorrow 9am',
+    procedure: '',
+    testName: 'blood test',
+  },
+  caregiver_checkin: {
+    name: 'Mr. Sharma',
+    caregiver: '+919800000006',
+    reason: 'lives alone daily check',
+    procedure: '',
+    testName: '',
+  },
+};
+
+const NOTIFY_MODE_LABEL = {
+  urgent_only: 'Urgent only',
+  issues_only: 'Issues only',
+  all_results: 'All results',
 };
 
 // Quick-start demo cards (fill the form + start a call).
@@ -74,24 +103,32 @@ const PRESETS = {
     name: 'Rakesh Kumar',
     caregiver: '+919800000002',
     reason: 'hernia surgery yesterday',
+    procedure: 'hernia repair',
+    testName: '',
   },
   meera: {
     scenarioKey: 'post_surgery',
     name: 'Meera Nair',
     caregiver: '',
     reason: 'knee replacement 2 days ago',
+    procedure: 'knee replacement',
+    testName: '',
   },
   anita: {
     scenarioKey: 'clinic_prep',
     name: 'Anita Rao',
     caregiver: '',
     reason: 'blood test tomorrow 9am',
+    procedure: '',
+    testName: 'blood test',
   },
   sharma: {
     scenarioKey: 'caregiver_checkin',
     name: 'Mr. Sharma',
     caregiver: '+919800000006',
     reason: 'lives alone daily check',
+    procedure: '',
+    testName: '',
   },
 };
 
@@ -268,6 +305,7 @@ const PAGE_META = {
   simulator: { title: 'Live Simulator', crumb: 'Workspace / Live Simulator' },
   batch: { title: "Today's Care List", crumb: 'Workspace / Campaign Queue' },
   history: { title: 'Call History', crumb: 'Workspace / Call History' },
+  agents: { title: 'Calling Agents', crumb: 'Workspace / Calling Agents' },
 };
 
 function closeSidebar() {
@@ -283,6 +321,8 @@ function switchTab(tab) {
   $('pageCrumb').textContent = PAGE_META[tab].crumb;
   closeSidebar();
   if (tab === 'history') loadHistory();
+  if (tab === 'agents') loadAgents();
+  if (tab === 'batch') loadWebhookLogs();
 }
 
 function wireShell() {
@@ -363,9 +403,26 @@ async function loadScenarios() {
   const select = $('simScenario');
   if (state.scenarios.length) {
     select.innerHTML = state.scenarios
-      .map((s) => `<option value="${esc(s.key)}">${esc(s.title)}</option>`)
+      .map(
+        (s) =>
+          `<option value="${esc(s.key)}">${esc(s.title)}${s.isTemplate ? '' : ' (Custom)'}</option>`
+      )
       .join('');
     select.value = state.scenarioKey;
+  }
+
+  // Batch "default scenario" dropdown lists the same agents (custom ones included).
+  const sheetSelect = $('sheetScenario');
+  if (sheetSelect && state.scenarios.length) {
+    sheetSelect.innerHTML = state.scenarios
+      .map(
+        (s) =>
+          `<option value="${esc(s.key)}">${esc(s.title)}${s.isTemplate ? '' : ' (Custom)'}</option>`
+      )
+      .join('');
+    if ([...sheetSelect.options].some((o) => o.value === 'post_surgery')) {
+      sheetSelect.value = 'post_surgery';
+    }
   }
 
   // Skeleton preset cards → real quick-start cards.
@@ -374,7 +431,7 @@ async function loadScenarios() {
   renderAnswers();
 }
 
-function applySetup({ scenarioKey, name, caregiver, reason } = {}) {
+function applySetup({ scenarioKey, name, caregiver, reason, procedure, testName } = {}) {
   const select = $('simScenario');
   if (scenarioKey) {
     state.scenarioKey = scenarioKey;
@@ -383,6 +440,8 @@ function applySetup({ scenarioKey, name, caregiver, reason } = {}) {
   if (name !== undefined) $('simName').value = name;
   if (caregiver !== undefined) $('simCaregiver').value = caregiver;
   if (reason !== undefined) $('simReason').value = reason;
+  if (procedure !== undefined && $('simProcedure')) $('simProcedure').value = procedure;
+  if (testName !== undefined && $('simTestName')) $('simTestName').value = testName;
   renderAnswers();
 }
 
@@ -439,6 +498,34 @@ function updateHeroTags() {
   $('liveReasonTag').textContent = meta.reason || $('simReason').value.trim() || 'General check-in';
   const cg = meta.caregiverPhone || $('simCaregiver').value.trim();
   $('liveCaregiverTag').textContent = cg ? `caregiver ${maskPhone(cg)}` : 'no caregiver on file';
+
+  // {{variable}} context chips (procedure / test_name) for this call.
+  const vars = state.activeVariables || {};
+  const proc = String(vars.procedure || '').trim();
+  const test = String(vars.test_name || '').trim();
+  const procTag = $('liveProcTag');
+  if (procTag) {
+    procTag.textContent = `procedure: ${proc}`;
+    procTag.classList.toggle('hidden', !proc);
+  }
+  const testTag = $('liveTestTag');
+  if (testTag) {
+    testTag.textContent = `test: ${test}`;
+    testTag.classList.toggle('hidden', !test);
+  }
+
+  // Notification preference pill for the active agent.
+  const notifyPill = $('liveNotifyPill');
+  if (notifyPill) {
+    const sc = scenarioByKey(meta.scenarioKey || state.scenarioKey);
+    if (sc) {
+      const mode = sc.notifyMode || 'urgent_only';
+      notifyPill.textContent = `Notify: ${NOTIFY_MODE_LABEL[mode] || mode}`;
+      notifyPill.className = `pill ${mode === 'all_results' ? 'pill-info' : 'pill-muted'}`;
+    } else {
+      notifyPill.className = 'pill pill-muted hidden';
+    }
+  }
 }
 
 function startTimer() {
@@ -488,6 +575,7 @@ function resetSimState() {
   state.callStartedAt = null;
   state.callMemory = { used: false, priorCallCount: 0, summary: '' };
   state.patientMemory = null;
+  state.activeVariables = {};
   $('summaryBar').innerHTML = '';
   $('chatLog').innerHTML = '';
   $('chatInput').value = '';
@@ -507,6 +595,10 @@ async function startCall() {
     resetSimState();
     const scenarioKey = $('simScenario').value;
     const patientName = $('simName').value.trim() || 'Rakesh Kumar';
+    const variables = {
+      procedure: ($('simProcedure')?.value || '').trim(),
+      test_name: ($('simTestName')?.value || '').trim(),
+    };
     const payload = {
       name: patientName,
       phone: '+919800000001',
@@ -514,6 +606,7 @@ async function startCall() {
       scenarioKey,
       reason: $('simReason').value.trim(),
       language: 'en-IN',
+      variables,
     };
 
     const data = await api('/api/simulator/start', {
@@ -524,6 +617,7 @@ async function startCall() {
     state.callId = data.callId;
     state.scenarioKey = scenarioKey;
     state.status = data.call?.status || 'in_progress';
+    state.activeVariables = variables;
     state.heroMeta = {
       name: patientName,
       scenarioKey,
@@ -2182,6 +2276,27 @@ function renderBatch() {
   pill.textContent = prettyStatus(b.status);
   pill.className = `pill ${STATUS_PILL[b.status] || 'pill-muted'}`;
 
+  // Where the patient list came from (CSV upload / Google Sheet / webhook).
+  const source = String(b.source || 'csv').toLowerCase();
+  const sourcePill = $('batchSourcePill');
+  if (sourcePill) {
+    sourcePill.textContent = source === 'sheets' ? 'SHEETS' : source.toUpperCase();
+    sourcePill.className = `pill ${
+      source === 'sheets' ? 'pill-info' : source === 'webhook' ? 'pill-accent' : 'pill-muted'
+    }`;
+  }
+  const sheetLink = $('batchSheetLink');
+  if (sheetLink) {
+    if (b.sheetUrl) {
+      sheetLink.innerHTML = `Source sheet: <a class="booking-link" href="${esc(
+        b.sheetUrl
+      )}" target="_blank" rel="noreferrer">${esc(b.sheetUrl)}</a>`;
+      sheetLink.classList.remove('hidden');
+    } else {
+      sheetLink.classList.add('hidden');
+    }
+  }
+
   const total = b.total || (b.calls || []).length || 1;
   const handled = (b.completed || 0) + (b.escalated || 0) + (b.failed || 0) + (b.skipped || 0);
   $('batchProgress').style.width = `${Math.min(100, Math.round((handled / total) * 100))}%`;
@@ -2191,7 +2306,7 @@ function renderBatch() {
     counter('Failed', b.failed, 'is-danger'),
     counter('Skipped', b.skipped, 'is-muted'),
   ].join('');
-  $('batchMeta').textContent = `${handled}/${total} handled · mode: ${
+  $('batchMeta').textContent = `${handled}/${total} handled · source: ${source} · mode: ${
     b.mode || 'simulate'
   } · gap ${b.gapSeconds ?? 3}s between calls · created ${dateTimeOf(b.createdAt)}`;
 
@@ -2614,6 +2729,477 @@ function renderHistory() {
     .join('');
 }
 
+// ------------------------------ calling agents (Phase A) ------------------------------
+function notifyModePill(mode) {
+  const label = NOTIFY_MODE_LABEL[mode] || mode || 'Urgent only';
+  return `<span class="pill ${mode === 'all_results' ? 'pill-info' : 'pill-muted'}">Notify: ${esc(
+    label
+  )}</span>`;
+}
+
+async function loadAgents() {
+  try {
+    const data = await api('/api/agents?clinicKey=demo-clinic');
+    state.agents = {
+      templates: data.templates || [],
+      agents: data.agents || [],
+      loaded: true,
+    };
+  } catch (err) {
+    state.agents = { templates: [], agents: [], loaded: true };
+    toast(err.message, 'danger');
+  }
+  // The simulator / batch dropdowns read /api/scenarios — keep them in sync.
+  await loadScenarios();
+  renderAgents();
+}
+
+function agentCard(s) {
+  const custom = !s.isTemplate;
+  const qCount = (s.questions || []).length;
+  const ruleCount = (s.redFlagRules || []).length;
+  const channels =
+    Object.entries(s.notifyChannels || { email: true, slack: true, sms: true })
+      .filter(([, on]) => on)
+      .map(([ch]) => ch.toUpperCase())
+      .join(' · ') || 'no channels sent';
+
+  return `<div class="agent-card" data-agent-id="${esc(s._id)}" data-agent-key="${esc(s.key)}">
+    <div class="agent-top">
+      <span class="pill ${custom ? 'pill-accent' : 'pill-muted'}">${custom ? 'Custom' : 'Template'}</span>
+      ${notifyModePill(s.notifyMode)}
+    </div>
+    <h4>${esc(s.title)}</h4>
+    <p class="hint">${esc(s.description || '—')}</p>
+    <div class="agent-meta">
+      <span class="tag">${qCount} question${qCount === 1 ? '' : 's'}</span>
+      <span class="tag">${ruleCount} rule${ruleCount === 1 ? '' : 's'}</span>
+      <span class="tag tag-muted">${esc(channels)}</span>
+    </div>
+    ${
+      s.promptInstructions
+        ? `<div class="agent-instructions">${esc(s.promptInstructions)}</div>`
+        : ''
+    }
+    <div class="agent-actions">
+      ${
+        custom
+          ? `<button class="btn btn-ghost btn-sm" data-agent-act="edit" type="button">Edit</button>
+             <button class="btn btn-ghost btn-sm" data-agent-act="duplicate" type="button">Duplicate</button>
+             <button class="btn btn-ghost btn-sm" data-agent-act="delete" type="button">Delete</button>`
+          : `<button class="btn btn-primary btn-sm" data-agent-act="duplicate" type="button">Duplicate &amp; Customize</button>`
+      }
+      <button class="btn btn-ghost btn-sm" data-agent-act="use" type="button">Use in Simulator</button>
+    </div>
+  </div>`;
+}
+
+function renderAgents() {
+  const { templates, agents } = state.agents;
+
+  const tplHost = $('agentTemplates');
+  if (tplHost) {
+    tplHost.innerHTML = templates.length
+      ? templates.map(agentCard).join('')
+      : '<div class="placeholder"><span class="ph-dot">•</span>No built-in templates found.</div>';
+  }
+
+  const customHost = $('agentCustom');
+  if (customHost) {
+    customHost.innerHTML = agents.length
+      ? agents.map(agentCard).join('')
+      : `<div class="empty-block agent-empty">
+           <div class="empty-icon">
+             <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7.5" width="17" height="12" rx="3" /><path d="M12 3.5v4M8.5 13h.01M15.5 13h.01" /></svg>
+           </div>
+           <strong>No clinic agents yet</strong>
+           <p class="hint">Duplicate a built-in template or create a new agent with your own questions, rules and notification preferences.</p>
+           <button class="btn btn-primary" id="btnEmptyNewAgent" type="button">+ Create New Agent</button>
+         </div>`;
+  }
+  const emptyBtn = $('btnEmptyNewAgent');
+  if (emptyBtn) emptyBtn.addEventListener('click', () => openAgentBuilder(null));
+}
+
+
+// ------------------------------ agent builder ------------------------------
+function questionRowHtml(q = {}) {
+  return `<div class="builder-row" data-q-row>
+    <input data-q="key" type="text" placeholder="key (e.g. bleeding)" value="${esc(q.key || '')}" />
+    <input data-q="prompt" type="text" placeholder="Question Nomi asks" value="${esc(q.prompt || '')}" />
+    <input data-q="allowed" type="text" placeholder="allowed: yes, no, unknown" value="${esc(
+      (q.allowedValues || []).join(', ')
+    )}" />
+    <button class="icon-btn row-remove" data-remove-row type="button" title="Remove question">✕</button>
+  </div>`;
+}
+
+function ruleRowHtml(r = {}) {
+  const keys = currentBuilderQuestionKeys();
+  const options = (keys.length ? keys : ['fever', 'pain', 'swelling'])
+    .map((k) => `<option value="${esc(k)}"${r.key === k ? ' selected' : ''}>${esc(k)}</option>`)
+    .join('');
+  const ops = ['eq', 'in', 'neq']
+    .map((op) => `<option value="${op}"${(r.operator || 'eq') === op ? ' selected' : ''}>${op}</option>`)
+    .join('');
+  const sevs = ['urgent', 'reschedule', 'info']
+    .map(
+      (sev) =>
+        `<option value="${sev}"${(r.severity || 'urgent') === sev ? ' selected' : ''}>${sev}</option>`
+    )
+    .join('');
+  return `<div class="builder-row" data-r-row>
+    <select data-r="key">${options}</select>
+    <select data-r="operator">${ops}</select>
+    <input data-r="values" type="text" placeholder="values: yes, moderate" value="${esc(
+      (r.values || []).join(', ')
+    )}" />
+    <select data-r="severity">${sevs}</select>
+    <input data-r="reason" type="text" placeholder="reason (shown to the nurse)" value="${esc(
+      r.reason || ''
+    )}" />
+    <button class="icon-btn row-remove" data-remove-row type="button" title="Remove rule">✕</button>
+  </div>`;
+}
+
+function currentBuilderQuestionKeys() {
+  return [...document.querySelectorAll('#agentQuestions [data-q-row]')]
+    .map((row) => row.querySelector('[data-q="key"]')?.value.trim())
+    .filter(Boolean);
+}
+
+// Keep each rule's question-key <select> in sync with the questions above it.
+function refreshRuleKeys() {
+  const keys = currentBuilderQuestionKeys();
+  if (!keys.length) return;
+  document.querySelectorAll('#agentRules [data-r-row]').forEach((row) => {
+    const select = row.querySelector('[data-r="key"]');
+    if (!select) return;
+    const current = select.value;
+    select.innerHTML = keys
+      .map((k) => `<option value="${esc(k)}"${k === current ? ' selected' : ''}>${esc(k)}</option>`)
+      .join('');
+  });
+}
+
+function showAgentFormError(message) {
+  const box = $('agentFormError');
+  box.textContent = message;
+  box.classList.remove('hidden');
+}
+
+function hideAgentFormError() {
+  const box = $('agentFormError');
+  box.textContent = '';
+  box.classList.add('hidden');
+}
+
+function openAgentBuilder(agent = null) {
+  state.editingAgentId = agent?._id || null;
+  $('agentModalTitle').textContent = agent ? `Edit: ${agent.title}` : 'New agent';
+  $('agentModalSub').textContent = agent
+    ? `key: ${agent.key} · built-in safety guardrails always apply`
+    : 'Built-in safety guardrails are always applied';
+  $('agentTitle').value = agent?.title || '';
+  $('agentClinic').value = agent?.clinicName || 'Apollo Clinic';
+  $('agentDescription').value = agent?.description || '';
+  $('agentInstructions').value = agent?.promptInstructions || '';
+  $('agentVariables').value = (agent?.variables || []).join(', ');
+  $('agentEscalation').value = agent?.escalationTemplate || '';
+  $('agentNotifyMode').value = agent?.notifyMode || 'urgent_only';
+  $('agentChanEmail').checked = agent?.notifyChannels?.email !== false;
+  $('agentChanSlack').checked = agent?.notifyChannels?.slack !== false;
+  $('agentChanSms').checked = agent?.notifyChannels?.sms !== false;
+
+  const questions = agent?.questions?.length ? agent.questions : [{}];
+  $('agentQuestions').innerHTML = questions.map(questionRowHtml).join('');
+  const rules = agent?.redFlagRules || [];
+  $('agentRules').innerHTML = rules.length ? rules.map(ruleRowHtml).join('') : '';
+  refreshRuleKeys();
+  hideAgentFormError();
+  $('agentModal').classList.remove('hidden');
+  $('agentTitle').focus();
+}
+
+function closeAgentBuilder() {
+  $('agentModal').classList.add('hidden');
+  state.editingAgentId = null;
+}
+
+function readAgentForm() {
+  const questions = [...document.querySelectorAll('#agentQuestions [data-q-row]')]
+    .map((row) => ({
+      key: row.querySelector('[data-q="key"]').value.trim(),
+      prompt: row.querySelector('[data-q="prompt"]').value.trim(),
+      allowedValues: row
+        .querySelector('[data-q="allowed"]')
+        .value.split(',')
+        .map((v) => v.trim().toLowerCase())
+        .filter(Boolean),
+    }))
+    .filter((q) => q.key || q.prompt);
+
+  const redFlagRules = [...document.querySelectorAll('#agentRules [data-r-row]')]
+    .map((row) => ({
+      key: row.querySelector('[data-r="key"]').value,
+      operator: row.querySelector('[data-r="operator"]').value,
+      values: row
+        .querySelector('[data-r="values"]')
+        .value.split(',')
+        .map((v) => v.trim().toLowerCase())
+        .filter(Boolean),
+      severity: row.querySelector('[data-r="severity"]').value,
+      reason: row.querySelector('[data-r="reason"]').value.trim(),
+    }))
+    .filter((r) => r.values.length || r.reason);
+
+  return {
+    title: $('agentTitle').value.trim(),
+    clinicName: $('agentClinic').value.trim() || 'Apollo Clinic',
+    description: $('agentDescription').value.trim(),
+    promptInstructions: $('agentInstructions').value.trim(),
+    variables: $('agentVariables')
+      .value.split(',')
+      .map((v) => v.trim())
+      .filter(Boolean),
+    questions,
+    redFlagRules,
+    escalationTemplate: $('agentEscalation').value.trim(),
+    notifyMode: $('agentNotifyMode').value,
+    notifyChannels: {
+      email: $('agentChanEmail').checked,
+      slack: $('agentChanSlack').checked,
+      sms: $('agentChanSms').checked,
+    },
+  };
+}
+
+async function submitAgentForm(e) {
+  e.preventDefault();
+  hideAgentFormError();
+  const payload = readAgentForm();
+  if (!payload.title) return showAgentFormError('Title is required.');
+  if (!payload.questions.length) return showAgentFormError('Add at least one question.');
+
+  const btn = $('btnAgentSave');
+  btn.disabled = true;
+  try {
+    const editing = state.editingAgentId;
+    const data = await api(editing ? `/api/agents/${editing}` : '/api/agents', {
+      method: editing ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+    toast(editing ? 'Agent updated' : `Agent created (${data.key})`, 'ok');
+    closeAgentBuilder();
+    await loadAgents();
+  } catch (err) {
+    showAgentFormError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function findAgentById(id) {
+  return (
+    [...state.agents.templates, ...state.agents.agents].find(
+      (a) => String(a._id) === String(id)
+    ) || null
+  );
+}
+
+async function duplicateAgent(id) {
+  try {
+    const data = await api(`/api/agents/${id}/duplicate`, { method: 'POST' });
+    toast(`Duplicated → ${data.agent.title}`, 'ok');
+    await loadAgents();
+    // Open the copy straight away so the clinic can customise it.
+    const copy = findAgentById(data.agent._id);
+    if (copy) openAgentBuilder(copy);
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+async function deleteAgent(id) {
+  const agent = findAgentById(id);
+  if (!agent) return;
+  const ok = window.confirm(`Delete "${agent.title}"? Past calls keep their history.`);
+  if (!ok) return;
+  try {
+    await api(`/api/agents/${id}`, { method: 'DELETE' });
+    toast('Agent deleted', 'ok');
+    await loadAgents();
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+async function useAgentInSimulator(key) {
+  if (!state.scenarios.some((s) => s.key === key)) await loadScenarios();
+  const select = $('simScenario');
+  if (![...select.options].some((o) => o.value === key)) {
+    toast('Agent is not in the simulator list yet — press Refresh', 'warn');
+    return;
+  }
+  select.value = key;
+  select.dispatchEvent(new Event('change'));
+  switchTab('simulator');
+  toast(`Loaded ${scenarioLabel(key)} in the simulator`, 'info');
+}
+
+function wireAgents() {
+  $('btnRefreshAgents')?.addEventListener('click', loadAgents);
+  $('btnNewAgent')?.addEventListener('click', () => openAgentBuilder(null));
+  $('btnAgentCancel')?.addEventListener('click', closeAgentBuilder);
+  $('agentForm')?.addEventListener('submit', submitAgentForm);
+
+  $('btnAddQuestion')?.addEventListener('click', () => {
+    $('agentQuestions').insertAdjacentHTML('beforeend', questionRowHtml({}));
+    refreshRuleKeys();
+  });
+  $('btnAddRule')?.addEventListener('click', () => {
+    $('agentRules').insertAdjacentHTML('beforeend', ruleRowHtml({}));
+  });
+
+  const modal = $('agentModal');
+  modal?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-close-agent-modal]')) closeAgentBuilder();
+    if (e.target.closest('[data-remove-row]')) {
+      const row = e.target.closest('[data-q-row], [data-r-row]');
+      if (row) row.remove();
+      refreshRuleKeys();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('agentModal').classList.contains('hidden')) closeAgentBuilder();
+  });
+  $('agentQuestions')?.addEventListener('input', (e) => {
+    if (e.target.matches('[data-q="key"]')) refreshRuleKeys();
+  });
+
+  // Card actions (event delegation on both grids).
+  const onCardClick = (e) => {
+    const btn = e.target.closest('[data-agent-act]');
+    if (!btn) return;
+    const card = btn.closest('[data-agent-id]');
+    const id = card?.dataset.agentId;
+    const key = card?.dataset.agentKey;
+    const act = btn.dataset.agentAct;
+    if (act === 'duplicate') return duplicateAgent(id);
+    if (act === 'delete') return deleteAgent(id);
+    if (act === 'use') return useAgentInSimulator(key);
+    if (act === 'edit') {
+      const agent = findAgentById(id);
+      if (agent) openAgentBuilder(agent);
+    }
+  };
+  $('agentTemplates')?.addEventListener('click', onCardClick);
+  $('agentCustom')?.addEventListener('click', onCardClick);
+}
+
+// ------------------------------ ingestion: sheets + webhook ------------------------------
+function sheetRowsTable(rows) {
+  if (!rows?.length) return '';
+  const cols = Object.keys(rows[0]).filter((k) => k !== '__variables');
+  return `<div class="table-wrap"><table class="table table-preview">
+    <thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${rows
+      .map((r) => `<tr>${cols.map((c) => `<td>${esc(r[c] ?? '')}</td>`).join('')}</tr>`)
+      .join('')}</tbody>
+  </table></div>`;
+}
+
+async function previewSheet() {
+  const sheetUrl = $('sheetUrl').value.trim();
+  if (!sheetUrl) return toast('Paste a Google Sheets URL first', 'warn');
+  const host = $('sheetPreview');
+  host.innerHTML = '<div class="placeholder"><span class="ph-dot">•</span>Fetching sheet…</div>';
+  try {
+    const data = await api(`/api/ingest/sheets/preview?sheetUrl=${encodeURIComponent(sheetUrl)}`);
+    host.innerHTML = `<div class="hint">${data.rowsCount} row(s) · ${
+      data.headers.length
+    } column(s) · showing first ${data.sampleRows.length}</div>${sheetRowsTable(data.sampleRows)}`;
+    toast(`Sheet preview: ${data.rowsCount} rows`, 'ok');
+  } catch (err) {
+    host.innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+    toast(err.message, 'danger');
+  }
+}
+
+async function importSheet() {
+  const sheetUrl = $('sheetUrl').value.trim();
+  if (!sheetUrl) return toast('Paste a Google Sheets URL first', 'warn');
+  try {
+    toast('Importing sheet…');
+    const data = await api('/api/ingest/sheets', {
+      method: 'POST',
+      body: JSON.stringify({ sheetUrl, defaultScenario: $('sheetScenario').value }),
+    });
+    state.batchId = data.batchId;
+    toast(
+      `Sheet imported · ${data.total} row(s)` +
+        (data.skippedCount ? ` · ${data.skippedCount} skipped` : ''),
+      'ok'
+    );
+    await loadBatch();
+    subscribeBatchStream(data.batchId);
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+async function loadWebhookLogs() {
+  try {
+    const logs = await api('/api/webhooks/logs?limit=10');
+    const host = $('webhookLogs');
+    if (!host) return;
+    host.innerHTML = logs.length
+      ? logs
+          .map(
+            (l) => `<div class="webhook-log">
+          <span class="pill ${l.status === 'accepted' ? 'pill-ok' : 'pill-danger'}">${esc(l.status)}</span>
+          <span class="wl-name">${esc(l.patientName || '—')}</span>
+          <span class="hint">${esc(maskPhone(l.phone) || '—')}</span>
+          <span class="hint">${esc(l.scenarioKey || '—')}</span>
+          <span class="hint">${esc(timeOf(l.createdAt))}</span>
+          ${l.error ? `<span class="hint wl-error">${esc(l.error)}</span>` : ''}
+        </div>`
+          )
+          .join('')
+      : '<div class="placeholder"><span class="ph-dot">•</span>No webhook deliveries yet.</div>';
+  } catch (err) {
+    toast(err.message, 'danger');
+  }
+}
+
+async function sendTestWebhook() {
+  const secret = $('webhookSecret').value.trim() || state.webhookSecret;
+  state.webhookSecret = secret;
+  try {
+    const data = await api('/api/webhooks/test', {
+      method: 'POST',
+      body: JSON.stringify({ secret }),
+    });
+    toast(`Webhook accepted · ${data.accepted} patient(s) queued`, 'ok');
+    $('webhookResult').textContent = `Accepted ${data.accepted} · failed ${data.failed} · call ${
+      data.callIds?.[0] || '—'
+    }`;
+    await loadWebhookLogs();
+  } catch (err) {
+    $('webhookResult').textContent = err.message;
+    toast(err.message, 'danger');
+  }
+}
+
+function wireIngestion() {
+  const url = `${location.origin}/api/webhooks/ingest/demo-clinic`;
+  if ($('webhookUrl')) $('webhookUrl').textContent = url;
+  $('btnSheetPreview')?.addEventListener('click', previewSheet);
+  $('btnSheetImport')?.addEventListener('click', importSheet);
+  $('btnWebhookTest')?.addEventListener('click', sendTestWebhook);
+  $('btnWebhookLogs')?.addEventListener('click', loadWebhookLogs);
+}
+
 // ------------------------------ init ------------------------------
 async function init() {
   wireShell();
@@ -2622,6 +3208,8 @@ async function init() {
   wireHistory();
   wireModal();
   wirePresets();
+  wireAgents();
+  wireIngestion();
   initVoice();
   wireVoice();
   wireTestSay();

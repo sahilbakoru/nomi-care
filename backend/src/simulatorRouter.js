@@ -18,6 +18,8 @@ simulatorRouter.post('/api/simulator/start', async (req, res) => {
       scenarioKey = 'post_surgery',
       reason = 'hernia surgery yesterday',
       language = 'en-IN',
+      // {{variables}} for this call: { procedure, test_name, ... }
+      variables = {},
     } = req.body || {};
 
     const scenario = await Scenario.findOne({ key: scenarioKey });
@@ -33,6 +35,7 @@ simulatorRouter.post('/api/simulator/start', async (req, res) => {
       scenarioKey,
       reason,
       language,
+      variables: variables && typeof variables === 'object' ? variables : {},
     });
 
     res.json({

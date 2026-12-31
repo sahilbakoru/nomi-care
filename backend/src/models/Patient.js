@@ -23,6 +23,17 @@ const patientSchema = new mongoose.Schema({
   lastCallAt: { type: Date, default: null },
   preferredLanguage: { type: String, default: '' },
   totalCalls: { type: Number, default: 0 },
+  // --- Phase A: clinic platform layer ---
+  clinicKey: { type: String, default: 'demo-clinic', index: true },
+  // Where this patient record came from (CSV upload, Google Sheet, webhook, …).
+  source: {
+    type: String,
+    enum: ['csv', 'sheets', 'webhook', 'manual', 'simulator'],
+    default: 'manual',
+  },
+  // Free-form per-patient variables merged into the agent's {{variable}} context
+  // (procedure, test_name, surgery_date, ward, doctor, …).
+  variables: { type: mongoose.Schema.Types.Mixed, default: {} },
   createdAt: { type: Date, default: Date.now },
 });
 

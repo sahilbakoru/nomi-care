@@ -16,6 +16,8 @@ import { simulatorRouter } from './simulatorRouter.js';
 import { batchesRouter } from './batchesRouter.js';
 import { patientsRouter } from './patientsRouter.js';
 import { calcomRouter } from './calcomRouter.js';
+import { agentsRouter } from './agentsRouter.js';
+import { ingestionRouter } from './ingestionRouter.js';
 import { sseRouter } from './sseRouter.js';
 import { actionRouter } from './actionRouter.js';
 import { getCalcomStatus } from './services/calcom.js';
@@ -58,9 +60,15 @@ app.get('/health', (_req, res) => {
   });
 });
 
+// Every active agent: built-in templates first, then clinic agents (newest first).
+// The simulator + batch dropdowns read this list, so custom agents show up there.
 app.get('/api/scenarios', async (_req, res) => {
   try {
     const scenarios = await Scenario.find({ active: true }).lean();
+    scenarios.sort((a, b) => {
+      if (Boolean(a.isTemplate) !== Boolean(b.isTemplate)) return a.isTemplate ? -1 : 1;
+      return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
+    });
     res.json(scenarios);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -72,6 +80,8 @@ app.use(simulatorRouter);
 app.use(batchesRouter);
 app.use(patientsRouter);
 app.use(calcomRouter);
+app.use(agentsRouter);
+app.use(ingestionRouter);
 app.use(actionRouter);
 app.use(sseRouter);
 

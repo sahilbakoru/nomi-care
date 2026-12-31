@@ -5,9 +5,10 @@ import { Escalation } from '../models/Escalation.js';
 import { emit } from './eventBus.js';
 import { sendSms } from './sms.js';
 import { sendSlackAlert } from './slack.js';
-import { sendNurseAlertEmail, maskPhone } from './email.js';
+import { sendNurseAlertEmail, sendCleanSummaryEmail, maskPhone } from './email.js';
 import { resolveRouting } from './routing.js';
 import { buildActionUrl } from './magicLink.js';
+import { interpolateTemplate, buildVariableContext } from '../utils/variables.js';
 
 export function fillTemplate(template, vars) {
   return String(template || '').replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? 'unknown');
@@ -33,19 +34,56 @@ export async function withFreshTranscript(call) {
   return { ...base, transcript };
 }
 
+// Escalation text: the agent's template with {{patient_name}} / {{procedure}} /
+// {{test_name}} / {{reason}} plus every recorded answer ({{fever}}, {{pain}} …).
 export function buildEscalationMessage({ call, patient, scenario, reason }) {
   const answersObj = Object.fromEntries(
     (call?.answers || []).map((a) => [a.key, a.normalized])
   );
-  return fillTemplate(
-    scenario?.escalationTemplate || 'NOMI ALERT: {{name}} needs follow-up ({{reason}}).',
+  const ctx = buildVariableContext({ patient, call, scenario, answers: answersObj });
+  return interpolateTemplate(
+    scenario?.escalationTemplate || 'NOMI ALERT: {{patient_name}} needs follow-up ({{reason}}).',
     {
+      ...ctx,
       ...answersObj,
+      // legacy placeholders kept for older templates
       name: patient?.name || 'Patient',
-      reason,
+      reason: reason || ctx.reason,
       // All current scenarios are next-day checks, so 24h is the safe default.
       hours: '24',
     }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Notification preferences (per agent)
+// ---------------------------------------------------------------------------
+const NOTIFY_MODES = ['urgent_only', 'issues_only', 'all_results'];
+
+export function resolveNotifyPrefs(scenario) {
+  const mode = NOTIFY_MODES.includes(scenario?.notifyMode) ? scenario.notifyMode : 'urgent_only';
+  const ch = scenario?.notifyChannels || {};
+  return {
+    mode,
+    channels: {
+      email: ch.email !== false,
+      slack: ch.slack !== false,
+      sms: ch.sms !== false,
+    },
+  };
+}
+
+// Does this call warrant an alert? Red flags, an escalation/reschedule outcome,
+// or an escalation already recorded on the call.
+export function callHasEscalation(call = {}) {
+  const flags = call.redFlags || [];
+  const severities = flags.map((f) => String(f.severity || 'urgent'));
+  return (
+    flags.length > 0 ||
+    severities.includes('urgent') ||
+    severities.includes('reschedule') ||
+    ['escalated', 'rescheduled', 'no_answer'].includes(call.outcome) ||
+    call.nurseStatus === 'escalated'
   );
 }
 
@@ -83,7 +121,28 @@ export async function dispatchEscalationNotifications({
 } = {}) {
   const callId = String(call._id);
   const actionUrl = buildActionUrl(callId);
-  const routing = resolveRouting(call.scenarioKey, call.answers, redFlags, patient || {});
+  const prefs = resolveNotifyPrefs(scenario);
+
+  // urgent_only / issues_only: a call with nothing wrong stays completely silent.
+  const hasEscalation = callHasEscalation({ ...call, redFlags, outcome: call.outcome || 'escalated' });
+  if (prefs.mode !== 'all_results' && !hasEscalation) {
+    console.log(`[notify] suppressed by preferences (${prefs.mode}: nothing wrong on this call)`);
+    return [];
+  }
+
+  // Per-agent channel switch: a disabled channel is dropped before dispatch.
+  const allRoutes = resolveRouting(call.scenarioKey, call.answers, redFlags, patient || {});
+  const routing = allRoutes.filter((r) => prefs.channels[r.channel] !== false);
+  if (allRoutes.length && !routing.length) {
+    console.log(
+      `[notify] suppressed by preferences (${
+        prefs.mode
+      }: every matching channel is disabled — ${Object.entries(prefs.channels)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(', ')})`
+    );
+  }
+
   const message = buildEscalationMessage({ call, patient, scenario, reason });
   // Emails carry a transcript excerpt — always use the latest transcript.
   const callForEmail = await withFreshTranscript(call);
@@ -209,3 +268,103 @@ export async function dispatchEscalationNotifications({
 
   return results;
 }
+
+// ---------------------------------------------------------------------------
+// notifyMode "all_results": a call that finished with NO red flags still produces
+// a short summary (email and/or Slack, per the agent's notifyChannels).
+// ---------------------------------------------------------------------------
+const SUMMARY_SLACK_CHANNEL = '#care-summaries';
+
+export function formatCleanSlackText({ call, patient, scenario, actionUrl }) {
+  const answers = (call?.answers || []).map((a) => `${a.key}=${a.normalized}`).join(', ') || 'none';
+  const agent = scenario?.title || call?.scenarioKey || 'call';
+  return [
+    `:white_check_mark: *Nomi Care — call completed, no red flags* — ${
+      patient?.name || 'Patient'
+    } (${agent})`,
+    `*Answers:* ${answers}`,
+    `*Outcome:* ${call?.outcome || call?.status || 'completed'}`,
+    actionUrl ? `*Call record:* ${actionUrl}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export async function dispatchCleanSummaryNotifications({ call, patient, scenario } = {}) {
+  if (!call) return [];
+  const prefs = resolveNotifyPrefs(scenario);
+
+  // Only agents configured for "all results" notify about clean calls.
+  if (prefs.mode !== 'all_results') return [];
+  // Anything with a red flag / escalation goes through the alert path instead.
+  if (callHasEscalation(call)) return [];
+
+  const callId = String(call._id);
+  // Idempotent: end_call + finalizeCall can both reach here.
+  if ((call.notifications || []).some((n) => n.role === 'call_summary')) return [];
+
+  const actionUrl = buildActionUrl(callId);
+  const callForEmail = await withFreshTranscript(call);
+  const results = [];
+
+  if (prefs.channels.email) {
+    const mail = await sendCleanSummaryEmail({
+      call: callForEmail,
+      patient,
+      scenario,
+      actionUrl,
+    });
+    results.push({
+      channel: 'email',
+      role: 'call_summary',
+      recipient: mail.recipient || '',
+      status: statusFor({ ok: mail.ok, mock: mail.mock }),
+      id: mail.id || '',
+      error: mail.error || '',
+      mock: Boolean(mail.mock),
+      ts: new Date(),
+    });
+  }
+
+  if (prefs.channels.slack) {
+    const slack = await sendSlackAlert({
+      text: formatCleanSlackText({ call, patient, scenario, actionUrl }),
+    });
+    results.push({
+      channel: 'slack',
+      role: 'call_summary',
+      recipient: SUMMARY_SLACK_CHANNEL,
+      status: statusFor({ ok: slack.ok, mock: slack.mock }),
+      id: slack.id || '',
+      error: slack.error || '',
+      mock: Boolean(slack.mock),
+      ts: new Date(),
+    });
+  }
+
+  if (!results.length) {
+    console.log(`[notify] suppressed by preferences (all_results: every channel is disabled)`);
+    return [];
+  }
+
+  await Call.findByIdAndUpdate(callId, {
+    $push: { notifications: { $each: results } },
+  }).catch((err) => console.error('[notify] failed to save clean summary:', err.message));
+
+  const topic = `call:${callId}`;
+  for (const r of results) {
+    emit(topic, {
+      type: 'notification',
+      channel: r.channel,
+      role: r.role,
+      recipient: r.recipient,
+      status: r.status,
+      mock: r.mock,
+      id: r.id,
+      error: r.error,
+    });
+  }
+
+  return results;
+}
+

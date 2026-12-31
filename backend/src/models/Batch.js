@@ -23,6 +23,11 @@ const batchSchema = new Schema({
   scheduledFor: { type: Date, default: null },
   startedAt: { type: Date, default: null },
   endedAt: { type: Date, default: null },
+  // --- Phase A: where the patient list came from ---
+  clinicKey: { type: String, default: 'demo-clinic', index: true },
+  source: { type: String, enum: ['csv', 'sheets', 'webhook', 'manual'], default: 'csv' },
+  // Original Google Sheets URL for sheet imports (shown as a link in the UI).
+  sheetUrl: { type: String, default: '' },
   createdAt: { type: Date, default: Date.now },
 });
 

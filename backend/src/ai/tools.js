@@ -7,6 +7,7 @@ import { normalizeAnswer, evaluateRedFlags } from '../rules/redFlags.js';
 import { emit } from '../services/eventBus.js';
 import {
   dispatchEscalationNotifications,
+  dispatchCleanSummaryNotifications,
   buildEscalationMessage,
 } from '../services/notifications.js';
 import { getRescheduleSlots, createBooking } from '../services/calcom.js';
@@ -140,6 +141,16 @@ export const ALLOWED_VALUES = {
   steady: ['yes', 'no', 'unknown'],
 };
 
+// Allowed values for one scenario question: the clinic's own list wins, then the
+// built-in enum, then a safe yes/no/unknown default for custom questions.
+export function allowedValuesForQuestion(q = {}) {
+  const explicit = Array.isArray(q.allowedValues)
+    ? q.allowedValues.map((v) => String(v).trim().toLowerCase()).filter(Boolean)
+    : [];
+  if (explicit.length) return explicit;
+  return ALLOWED_VALUES[q.key] || ['yes', 'no', 'unknown'];
+}
+
 const FALLBACK_CONFIDENCE_CAP = 0.6;
 
 function callTopic(callId) {
@@ -173,7 +184,12 @@ export async function executeTool(callId, name, args = {}) {
     const rawText = String(args.rawText ?? '').trim();
     if (!questionKey) return { ok: false, error: 'questionKey is required' };
 
-    const allowed = ALLOWED_VALUES[questionKey] || ['unknown'];
+    // Custom agents define their own allowed values per question; built-in keys
+    // fall back to the fixed enum, a completely unknown key only accepts "unknown".
+    const scenarioQuestion = scenario?.questions?.find((q) => q.key === questionKey);
+    const allowed = scenarioQuestion
+      ? allowedValuesForQuestion(scenarioQuestion)
+      : ALLOWED_VALUES[questionKey] || ['unknown'];
 
     let normalized = String(args.normalizedValue ?? '').toLowerCase().trim();
     let confidence = Number(args.confidence);
@@ -556,6 +572,12 @@ export async function executeTool(callId, name, args = {}) {
 
     // Persist the patient's cross-call memory (idempotent per call).
     await updatePatientMemoryAfterCall(current._id);
+
+    // notifyMode "all_results": even a clean call produces a summary notification.
+    // (Escalated calls already went through the alert fan-out.)
+    if (!escalated && !flags.length) {
+      await dispatchCleanSummaryNotifications({ call: current, patient, scenario });
+    }
 
     emit(topic, {
       type: 'end',

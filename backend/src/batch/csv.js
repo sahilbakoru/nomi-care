@@ -2,8 +2,11 @@
 export const CSV_COLUMNS = [
   'name',
   'phone',
+  'email',
   'scenario',
   'reason',
+  'procedure',
+  'test_name',
   'caregiver_name',
   'caregiver_phone',
   'language',
@@ -73,15 +76,35 @@ export function parsePatientRows(text = '') {
         if (i === undefined) return '';
         return String(r[i] ?? '').trim();
       };
+
+      // Anything that is not a first-class column becomes a {{variable}} for the
+      // agent (surgery_date, ward, doctor, …). procedure / test_name are promoted
+      // to first-class fields and kept in the same bag.
+      const extra = {};
+      columns.forEach((col, i) => {
+        const header = String(col || '').trim();
+        if (!header || CSV_COLUMNS.includes(header)) return;
+        const value = String(r[i] ?? '').trim();
+        if (value) extra[header] = value;
+      });
+      const procedure = get('procedure');
+      const testName = get('test_name');
+      if (procedure) extra.procedure = procedure;
+      if (testName) extra.test_name = testName;
+
       return {
         name: get('name'),
         phone: get('phone'),
+        email: get('email'),
         scenarioKey: get('scenario') || 'post_surgery',
         reason: get('reason'),
+        procedure,
+        testName,
         caregiverName: get('caregiver_name'),
         caregiverPhone: get('caregiver_phone'),
         language: get('language') || 'en-IN',
         consent: get('consent'),
+        variables: extra,
       };
     })
     .filter((r) => r.name || r.phone);

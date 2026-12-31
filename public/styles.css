@@ -2231,6 +2231,209 @@ input[type='range'] {
   }
 }
 
+/* ============================================================================
+   Phase A — clinic platform layer: calling agents, builder, ingestion
+   ========================================================================== */
+
+/* ---------- agent cards (Agents view) ---------- */
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  margin-bottom: 26px;
+}
+
+.agent-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.agent-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-card h4 { font-size: 15px; font-weight: 680; letter-spacing: -0.01em; margin: 0; text-transform: none; }
+.agent-card .hint { line-height: 1.45; }
+
+.agent-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.agent-instructions {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  background: var(--bg-soft);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-xs);
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.agent-empty { padding: 26px 18px; text-align: center; }
+
+/* ---------- agent builder modal ---------- */
+.modal-card-wide { width: min(880px, 100%); }
+
+.builder-section {
+  margin: 18px 0;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.builder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.builder-head h4 {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  margin: 0;
+}
+
+.builder-rows { display: flex; flex-direction: column; gap: 8px; }
+
+.builder-row {
+  display: grid;
+  grid-template-columns: 0.9fr 1.5fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.builder-row[data-r-row] {
+  grid-template-columns: 0.8fr 0.6fr 1fr 0.7fr 1.4fr auto;
+}
+
+.builder-row input,
+.builder-row select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.builder-row input:focus,
+.builder-row select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.row-remove {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.check-row { display: flex; flex-wrap: wrap; gap: 14px; padding-top: 4px; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
+.check input { accent-color: var(--accent); }
+
+.form-error {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+  border: 1px solid #fecaca;
+  border-radius: var(--radius-xs);
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 12px;
+}
+
+.builder-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  position: sticky;
+  bottom: 0;
+  background: var(--card);
+}
+
+/* ---------- ingestion cards (Today's List) ---------- */
+.ingest-grid { margin-bottom: 18px; }
+
+.kv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.kv-row code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px 7px;
+  overflow-wrap: anywhere;
+}
+
+.webhook-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 6px; }
+.webhook-actions input {
+  flex: 1 1 150px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.webhook-logs { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+
+.webhook-log {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-soft);
+}
+
+.wl-name { font-weight: 620; color: var(--ink); }
+.wl-error { color: var(--danger-ink); font-weight: 600; }
+
+.sheet-preview { margin-top: 12px; }
+.sheet-preview .table-wrap { border: 1px solid var(--border); border-radius: var(--radius-xs); }
+
+@media (max-width: 760px) {
+  .builder-row,
+  .builder-row[data-r-row] {
+    grid-template-columns: 1fr;
+  }
+  .row-remove { justify-self: end; }
+}
+
 
 
 

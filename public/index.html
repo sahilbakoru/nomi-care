@@ -49,6 +49,10 @@
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7.5V12l3 2" /></svg>
             <span>Call History</span>
           </button>
+          <button class="nav-item tab" data-tab="agents" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7.5" width="17" height="12" rx="3" /><path d="M12 3.5v4M8.5 13h.01M15.5 13h.01M9.5 16.5c1.5 1 3.5 1 5 0" /></svg>
+            <span>Agents</span>
+          </button>
           <p class="nav-label">Governance</p>
           <button class="nav-item" id="navAudit" type="button">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.4-2.9 7.4-7 9-4.1-1.6-7-4.6-7-9V6l7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
@@ -203,6 +207,14 @@
                       <label for="simReason">Reason</label>
                       <input id="simReason" type="text" value="hernia surgery yesterday" />
                     </div>
+                    <div class="field">
+                      <label for="simProcedure">Procedure <span class="hint">({{procedure}})</span></label>
+                      <input id="simProcedure" type="text" value="hernia repair" placeholder="e.g. knee replacement" />
+                    </div>
+                    <div class="field">
+                      <label for="simTestName">Test name <span class="hint">({{test_name}})</span></label>
+                      <input id="simTestName" type="text" value="" placeholder="e.g. blood test" />
+                    </div>
                   </div>
 
                   <div class="setup-actions">
@@ -283,7 +295,10 @@
                     <div class="live-tags">
                       <span class="tag" id="liveScenarioTag">Scenario</span>
                       <span class="tag" id="liveReasonTag">—</span>
+                      <span class="tag tag-muted hidden" id="liveProcTag"></span>
+                      <span class="tag tag-muted hidden" id="liveTestTag"></span>
                       <span class="tag tag-muted" id="liveCaregiverTag">caregiver —</span>
+                      <span class="pill pill-muted hidden" id="liveNotifyPill"></span>
                     </div>
                   </div>
                 </div>
@@ -403,13 +418,69 @@
               </div>
             </div>
 
+            <!-- ---------- ingestion: Google Sheets + webhook ---------- -->
+            <div class="grid-main ingest-grid">
+              <div class="col-main">
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <h3>Google Sheet import</h3>
+                      <span class="hint">Paste a docs.google.com/spreadsheets link shared as “Anyone with the link”</span>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="form-grid">
+                      <div class="field field-wide">
+                        <label for="sheetUrl">Sheet URL</label>
+                        <input id="sheetUrl" type="url" placeholder="https://docs.google.com/spreadsheets/d/…/edit#gid=0" autocomplete="off" />
+                      </div>
+                      <div class="field">
+                        <label for="sheetScenario">Default scenario</label>
+                        <select id="sheetScenario"></select>
+                      </div>
+                    </div>
+                    <div class="row-actions">
+                      <button id="btnSheetPreview" class="btn btn-ghost" type="button">Preview</button>
+                      <button id="btnSheetImport" class="btn btn-primary" type="button">Import as Batch</button>
+                      <span class="hint" id="sheetHint"></span>
+                    </div>
+                    <div id="sheetPreview" class="sheet-preview"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-side">
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <h3>Webhook intake</h3>
+                      <span class="hint">POST patients from any clinic system</span>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="kv-row"><span class="hint">Endpoint</span><code id="webhookUrl">—</code></div>
+                    <div class="kv-row">
+                      <span class="hint">Header</span><code>x-nomi-secret: <span id="webhookSecretHint">nomi-demo-secret</span></code>
+                    </div>
+                    <div class="row-actions webhook-actions">
+                      <input id="webhookSecret" type="text" placeholder="nomi-demo-secret" autocomplete="off" />
+                      <button id="btnWebhookTest" class="btn btn-primary btn-sm" type="button">Send Test Webhook</button>
+                      <button id="btnWebhookLogs" class="btn btn-ghost btn-sm" type="button">Refresh logs</button>
+                    </div>
+                    <div id="webhookResult" class="hint"></div>
+                    <div id="webhookLogs" class="webhook-logs"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div id="batchEmpty">
               <div class="card">
                 <div class="card-body">
                   <label class="dropzone" id="csvDrop" for="csvFile">
                     <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L8 8m4-4 4 4" /><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
                     <strong>Drop a CSV here or click to upload</strong>
-                    <span class="hint">Columns: <code>name, phone, scenario, reason, caregiver_name, caregiver_phone, language, consent</code></span>
+                    <span class="hint">Columns: <code>name, phone, email, scenario, reason, procedure, test_name, caregiver_name, caregiver_phone, language, consent</code> — any extra column becomes a <code>{{variable}}</code></span>
                   </label>
                   <div class="drop-actions">
                     <button id="btnSampleEmpty" class="btn btn-primary" type="button">Load Sample CSV (4 demo patients)</button>
@@ -441,8 +512,12 @@
                   <div>
                     <h3 id="batchName">Batch</h3>
                     <div class="hint" id="batchMeta"></div>
+                    <div class="hint hidden" id="batchSheetLink"></div>
                   </div>
-                  <span id="batchStatusPill" class="pill pill-muted">idle</span>
+                  <div class="row-actions">
+                    <span id="batchSourcePill" class="pill pill-muted">CSV</span>
+                    <span id="batchStatusPill" class="pill pill-muted">idle</span>
+                  </div>
                 </div>
                 <div class="card-body">
                   <div class="progress"><div id="batchProgress" class="progress-bar" style="width: 0%"></div></div>
@@ -489,6 +564,43 @@
                 </div>
               </div>
             </div>
+          </section>
+
+          <!-- ======================= VIEW: CALLING AGENTS ======================= -->
+          <section id="tab-agents" class="panel">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Calling Agents</h3>
+                  <span class="hint">Use built-in clinical templates or create clinic-specific agents with safety guardrails.</span>
+                </div>
+                <div class="row-actions">
+                  <button id="btnRefreshAgents" class="btn btn-ghost" type="button">Refresh</button>
+                  <button id="btnNewAgent" class="btn btn-primary" type="button">+ Create New Agent</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <p class="hint">
+                  Safety guardrails (one question at a time, no diagnosis, mandatory red-flag escalation) are enforced
+                  automatically and can never be edited. You can customise instructions, questions, variables and notifications.
+                </p>
+              </div>
+            </div>
+
+            <div class="section-head">
+              <h3>Built-in templates</h3>
+              <span class="hint">Locked · duplicate one to customise it</span>
+            </div>
+            <div id="agentTemplates" class="agent-grid">
+              <div class="agent-card skeleton-card"><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w40"></span><span class="skeleton sk-line w80"></span></div>
+              <div class="agent-card skeleton-card"><span class="skeleton sk-line w60"></span><span class="skeleton sk-line w40"></span><span class="skeleton sk-line w80"></span></div>
+            </div>
+
+            <div class="section-head">
+              <h3>Clinic custom agents</h3>
+              <span class="hint">Editable · clinic instructions, questions, rules &amp; notification prefs</span>
+            </div>
+            <div id="agentCustom" class="agent-grid"></div>
           </section>
 
           <!-- ======================= VIEW 3: CALL HISTORY ======================= -->
@@ -566,6 +678,102 @@
           <button class="icon-btn" data-close-modal type="button" aria-label="Close">✕</button>
         </div>
         <div id="modalBody" class="modal-body"></div>
+      </aside>
+    </div>
+
+    <!-- ============================ AGENT BUILDER ============================ -->
+    <div id="agentModal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop" data-close-agent-modal></div>
+      <aside class="modal-card modal-card-wide" role="document">
+        <div class="modal-head">
+          <div>
+            <h3 id="agentModalTitle">New agent</h3>
+            <div id="agentModalSub" class="hint">Built-in safety guardrails are always applied</div>
+          </div>
+          <button class="icon-btn" data-close-agent-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <form id="agentForm" autocomplete="off">
+            <div class="form-grid">
+              <div class="field">
+                <label for="agentTitle">Title *</label>
+                <input id="agentTitle" type="text" placeholder="e.g. Dental Post-Extraction Check" />
+              </div>
+              <div class="field">
+                <label for="agentClinic">Clinic name</label>
+                <input id="agentClinic" type="text" value="Apollo Clinic" />
+              </div>
+              <div class="field field-wide">
+                <label for="agentDescription">Description</label>
+                <input id="agentDescription" type="text" placeholder="What this agent checks and when it runs" />
+              </div>
+              <div class="field field-wide">
+                <label for="agentInstructions">Call instructions</label>
+                <textarea id="agentInstructions" rows="4" placeholder="Ask about recovery after {{procedure}} for {{patient_name}}…"></textarea>
+                <span class="hint">
+                  You can use {{patient_name}}, {{procedure}}, {{test_name}}, {{reason}}, {{clinic_name}}.
+                  Safety guardrails are enforced automatically.
+                </span>
+              </div>
+              <div class="field field-wide">
+                <label for="agentVariables">Variables <span class="hint">(optional, comma separated)</span></label>
+                <input id="agentVariables" type="text" placeholder="patient_name, procedure, test_name, reason" />
+              </div>
+            </div>
+
+            <div class="builder-section">
+              <div class="builder-head">
+                <h4>Questions *</h4>
+                <button id="btnAddQuestion" class="btn btn-ghost btn-sm" type="button">+ Add Question</button>
+              </div>
+              <div id="agentQuestions" class="builder-rows"></div>
+            </div>
+
+            <div class="builder-section">
+              <div class="builder-head">
+                <h4>Red flag rules</h4>
+                <button id="btnAddRule" class="btn btn-ghost btn-sm" type="button">+ Add Rule</button>
+              </div>
+              <div id="agentRules" class="builder-rows"></div>
+            </div>
+
+            <div class="form-grid">
+              <div class="field field-wide">
+                <label for="agentEscalation">Escalation template</label>
+                <textarea id="agentEscalation" rows="3" placeholder="ALERT: {{patient_name}} — bleeding={{bleeding}}, pain={{pain}}."></textarea>
+                <span class="hint">Variables plus every recorded answer (e.g. {{fever}}, {{pain}}, {{swelling}}).</span>
+              </div>
+            </div>
+
+            <div class="builder-section">
+              <div class="builder-head"><h4>Notification preferences</h4></div>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="agentNotifyMode">Send notifications</label>
+                  <select id="agentNotifyMode">
+                    <option value="urgent_only">Urgent &amp; issues only</option>
+                    <option value="issues_only">Issues only</option>
+                    <option value="all_results">All results (incl. clean calls)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Channels</label>
+                  <div class="check-row">
+                    <label class="check"><input id="agentChanEmail" type="checkbox" checked /> Email</label>
+                    <label class="check"><input id="agentChanSlack" type="checkbox" checked /> Slack</label>
+                    <label class="check"><input id="agentChanSms" type="checkbox" checked /> SMS</label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="agentFormError" class="form-error hidden"></div>
+            <div class="builder-actions">
+              <button id="btnAgentSave" class="btn btn-primary" type="submit">Save agent</button>
+              <button id="btnAgentCancel" class="btn btn-ghost" type="button" data-close-agent-modal>Cancel</button>
+            </div>
+          </form>
+        </div>
       </aside>
     </div>
 
