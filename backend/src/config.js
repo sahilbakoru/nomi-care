@@ -119,4 +119,30 @@ export function logConfigSummary() {
     s(config.calcom.apiKey),
     `(reschedule=${config.calcom.eventTypeReschedule}, nurse=${config.calcom.eventTypeNurse}, tz=${config.calcom.timezone})`
   );
+
+  // Resend can only send from a domain you have verified (resend.com/domains).
+  // Free-mail senders (gmail.com, …) and placeholder domains always fail with
+  // HTTP 403 "domain is not verified", so say that up front instead of silently
+  // losing the alert.
+  if (config.notify.resendApiKey) {
+    const from = String(config.notify.emailFrom || '');
+    const domain = (from.match(/@([^>\s]+)/) || [])[1] || '';
+    const sandbox = /resend\.dev$/i.test(domain);
+    const rejected = /(^|\.)(gmail|googlemail|yahoo|outlook|hotmail|live|icloud|aol|proton)\./i.test(domain) ||
+      /\.local$/i.test(domain) || !domain;
+    console.log(`[config] EMAIL_FROM = ${from} · NURSE_EMAIL = ${config.notify.nurseEmail}`);
+    if (rejected) {
+      console.log(
+        `[config] ⚠ EMAIL: Resend will reject "${domain || '(no sender)'}" (HTTP 403, domain not verified).`
+      );
+      console.log(
+        '[config]   Use EMAIL_FROM="Nomi Care <onboarding@resend.dev>" (sandbox — delivers only to your own Resend account address)'
+      );
+      console.log('[config]   or verify a domain at resend.com/domains and send from it.');
+    } else if (sandbox) {
+      console.log(
+        '[config] EMAIL: using the Resend sandbox sender — it only delivers to your own Resend account address.'
+      );
+    }
+  }
 }

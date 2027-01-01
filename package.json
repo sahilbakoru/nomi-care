@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "node --watch backend/src/server.js",
+    "dev": "node --watch-path=backend --watch-path=.env backend/src/server.js",
     "start": "node backend/src/server.js",
     "test:voice": "node backend/scripts/voice-parity-test.js",
     "dedupe:patients": "node backend/scripts/dedupe-patients.js",
