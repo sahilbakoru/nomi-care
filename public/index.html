@@ -36,7 +36,11 @@
 
         <nav class="nav" id="nav">
           <p class="nav-label">Workspace</p>
-          <button class="nav-item tab is-active" data-tab="simulator" type="button">
+          <button class="nav-item tab is-active" data-tab="home" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.5 12 4l8.5 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-6v6H4.5a1 1 0 0 1-1-1Z" /></svg>
+            <span>Home</span>
+          </button>
+          <button class="nav-item tab" data-tab="simulator" type="button">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 8-4-16-3 8H2" /></svg>
             <span>Live Simulator</span>
           </button>
@@ -52,6 +56,10 @@
           <button class="nav-item tab" data-tab="agents" type="button">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7.5" width="17" height="12" rx="3" /><path d="M12 3.5v4M8.5 13h.01M15.5 13h.01M9.5 16.5c1.5 1 3.5 1 5 0" /></svg>
             <span>Agents</span>
+          </button>
+          <button class="nav-item tab" data-tab="workflow" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="7" height="5" rx="1.6" /><rect x="14" y="14.5" width="7" height="5" rx="1.6" /><path d="M6.5 9.5v5a2 2 0 0 0 2 2h5.5" /><path d="M17.5 14.5v-3a2 2 0 0 0-2-2h-3" /></svg>
+            <span>Workflow</span>
           </button>
           <p class="nav-label">Governance</p>
           <button class="nav-item" id="navAudit" type="button">
@@ -86,8 +94,8 @@
           </button>
 
           <div class="topbar-title">
-            <span class="crumb" id="pageCrumb">Workspace / Live Simulator</span>
-            <h1 id="pageTitle">Live Simulator</h1>
+            <span class="crumb" id="pageCrumb">Workspace / Home</span>
+            <h1 id="pageTitle">Home</h1>
           </div>
 
           <div class="topbar-right">
@@ -106,8 +114,56 @@
         </header>
 
         <main class="content">
+          <!-- ======================= VIEW: HOME (call overview) ======================= -->
+          <section id="tab-home" class="panel is-active">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Call overview</h3>
+                  <span class="hint">What Nomi has been doing across your patients</span>
+                </div>
+                <div class="row-actions">
+                  <button id="btnHomeRefresh" class="btn btn-ghost" type="button">Refresh</button>
+                  <button id="btnHomeNewCall" class="btn btn-primary" type="button">Start a call</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="homeKpis" class="home-kpis"></div>
+
+            <div class="grid-main">
+              <div class="col-main">
+                <div class="card">
+                  <div class="card-head">
+                    <h3>Recent calls</h3>
+                    <span class="hint" id="homeRecentHint"></span>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="table">
+                      <thead>
+                        <tr><th>Patient</th><th>Agent</th><th>Status</th><th>Flags</th><th>When</th></tr>
+                      </thead>
+                      <tbody id="homeRecentRows"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-side">
+                <div class="card">
+                  <div class="card-head"><h3>Needs attention</h3><span class="hint" id="homeAttentionHint"></span></div>
+                  <div class="card-body" id="homeAttention"></div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>Last 7 days</h3><span class="hint">calls per day</span></div>
+                  <div class="card-body" id="homeActivity"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- ======================= VIEW 1: LIVE SIMULATOR ======================= -->
-          <section id="tab-simulator" class="panel is-active">
+          <section id="tab-simulator" class="panel">
             <!-- ---------- empty state ---------- -->
             <div id="simEmpty">
               <!-- command-center hero -->
@@ -600,6 +656,90 @@
               <span class="hint">Editable · clinic instructions, questions, rules &amp; notification prefs</span>
             </div>
             <div id="agentCustom" class="agent-grid"></div>
+          </section>
+
+          <!-- ======================= VIEW: WORKFLOW ======================= -->
+          <section id="tab-workflow" class="panel">
+            <!-- list -->
+            <div id="wfListView">
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Workflows</h3>
+                    <span class="hint">Chain agents together, branch on how a call went, and wait before following up.</span>
+                  </div>
+                  <div class="row-actions">
+                    <label class="search search-inline">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.4-3.4" /></svg>
+                      <input id="wfSearch" type="search" placeholder="Search workflows" autocomplete="off" />
+                    </label>
+                    <button id="btnWfCreate" class="btn btn-dark" type="button">+ Create workflow</button>
+                  </div>
+                </div>
+              </div>
+              <div class="section-head">
+                <h3>Active</h3>
+                <span class="hint" id="wfCountHint"></span>
+              </div>
+              <div id="wfCards" class="wf-cards"></div>
+            </div>
+
+            <!-- canvas editor -->
+            <div id="wfEditorView" class="hidden">
+              <div class="wf-toolbar">
+                <button id="wfBack" class="icon-btn" type="button" title="Back to workflows" aria-label="Back to workflows">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6" /></svg>
+                </button>
+                <input id="wfName" class="wf-name" type="text" aria-label="Workflow name" />
+                <span class="pill pill-muted">v1</span>
+                <span class="pill pill-ok">Active</span>
+                <div class="wf-toolbar-right">
+                  <span class="hint" id="wfSavedHint"></span>
+                  <button id="wfAddBlock" class="btn btn-ghost btn-sm" type="button">+ Add block</button>
+                </div>
+              </div>
+
+              <div class="wf-stage">
+                <aside class="wf-palette" id="wfPalette">
+                  <p class="wf-palette-label">Blocks</p>
+                  <button class="wf-block" data-wf-block="agent" type="button">
+                    <span class="wf-block-name">Agent</span>
+                    <span class="wf-block-sub">Call or message with an agent</span>
+                  </button>
+                  <button class="wf-block" data-wf-block="action" type="button">
+                    <span class="wf-block-name">Action</span>
+                    <span class="wf-block-sub">Call any API or CRM</span>
+                  </button>
+                  <button class="wf-block" data-wf-block="conditional" type="button">
+                    <span class="wf-block-name">Conditional</span>
+                    <span class="wf-block-sub">Branch on match / no match</span>
+                  </button>
+                  <button class="wf-block" data-wf-block="switch" type="button">
+                    <span class="wf-block-name">Switch</span>
+                    <span class="wf-block-sub">Route one value to many</span>
+                  </button>
+                  <button class="wf-block" data-wf-block="await" type="button">
+                    <span class="wf-block-name">Await</span>
+                    <span class="wf-block-sub">Pause until a time or event</span>
+                  </button>
+                  <button class="wf-block" data-wf-block="outcome" type="button">
+                    <span class="wf-block-name">Outcome</span>
+                    <span class="wf-block-sub">End the run with a result</span>
+                  </button>
+                </aside>
+
+                <div class="wf-canvas" id="wfCanvas">
+                  <svg class="wf-edges" id="wfEdges" aria-hidden="true"></svg>
+                  <div class="wf-nodes" id="wfNodes"></div>
+                  <div class="wf-zoom">
+                    <button id="wfZoomOut" class="icon-btn" type="button" title="Zoom out">−</button>
+                    <span class="wf-zoom-val" id="wfZoomVal">100%</span>
+                    <button id="wfZoomIn" class="icon-btn" type="button" title="Zoom in">+</button>
+                    <button id="wfZoomFit" class="icon-btn" type="button" title="Fit to screen">⤢</button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </section>
 
           <!-- ======================= VIEW: SETTINGS ======================= -->

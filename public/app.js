@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   health: null,
   scenarios: [],
-  tab: 'simulator',
+  tab: 'home',
   search: '',
   // simulator
   callId: null,
@@ -52,6 +52,9 @@ const state = {
   patientMemory: null,
   // returning-patient cue shown on the command-center landing
   preCallMemory: null,
+  // Home overview + workflow builder
+  home: { calls: [], batches: [], agents: [] },
+  wf: { docs: [], currentId: null, zoom: 1, tx: 0, ty: 0 },
   // Phase A — clinic platform layer
   agents: { templates: [], agents: [], loaded: false },
   editingAgentId: null,
@@ -324,10 +327,12 @@ function channelBadge(channel) {
 
 // ------------------------------ shell / navigation ------------------------------
 const PAGE_META = {
+  home: { title: 'Home', crumb: 'Workspace / Home' },
   simulator: { title: 'Live Simulator', crumb: 'Workspace / Live Simulator' },
   batch: { title: "Today's Care List", crumb: 'Workspace / Campaign Queue' },
   history: { title: 'Call History', crumb: 'Workspace / Call History' },
   agents: { title: 'Calling Agents', crumb: 'Workspace / Calling Agents' },
+  workflow: { title: 'Workflow', crumb: 'Workspace / Workflow' },
   settings: { title: 'Settings', crumb: 'Workspace / Settings' },
 };
 
@@ -338,13 +343,18 @@ function closeSidebar() {
 function switchTab(tab) {
   if (!PAGE_META[tab]) return;
   state.tab = tab;
+  if (window.location.hash !== `#${tab}`) {
+    window.history.replaceState(null, '', `#${tab}`);
+  }
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === tab));
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('is-active', p.id === `tab-${tab}`));
   $('pageTitle').textContent = PAGE_META[tab].title;
   $('pageCrumb').textContent = PAGE_META[tab].crumb;
   closeSidebar();
+  if (tab === 'home') loadHome();
   if (tab === 'history') loadHistory();
   if (tab === 'agents') loadAgents();
+  if (tab === 'workflow') wfOpenList();
   if (tab === 'batch') loadWebhookLogs();
   if (tab === 'settings') loadStorage({ syncRadios: true });
 }
@@ -3622,6 +3632,584 @@ function wireSettings() {
   $('btnStorageReset')?.addEventListener('click', resetStorage);
 }
 
+// ------------------------------ home (call overview) ------------------------------
+function homeKpi(label, value, tone = '', sub = '') {
+  return `<div class="kpi">
+    <span class="kpi-label">${esc(label)}</span>
+    <strong class="kpi-value ${tone}">${esc(value)}</strong>
+    ${sub ? `<span class="kpi-sub">${esc(sub)}</span>` : ''}
+  </div>`;
+}
+
+async function loadHome() {
+  try {
+    const [calls, batches, agents] = await Promise.all([
+      api('/api/calls'),
+      api('/api/batches').catch(() => []),
+      api('/api/agents').catch(() => ({ all: [] })),
+    ]);
+    state.home = { calls: calls || [], batches: batches || [], agents: agents?.all || [] };
+  } catch (err) {
+    state.home = { calls: [], batches: [], agents: [] };
+    toast(err.message, 'danger');
+  }
+  renderHome();
+}
+
+// Tiny 7-day activity chart (total bars + escalated overlay).
+function homeActivitySvg(calls) {
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - i);
+    days.push({
+      key: d.toDateString(),
+      label: d.toLocaleDateString('en-IN', { weekday: 'short' }).slice(0, 2),
+      total: 0,
+      escalated: 0,
+    });
+  }
+  const byKey = new Map(days.map((d) => [d.key, d]));
+  for (const c of calls) {
+    const bucket = byKey.get(new Date(c.createdAt || Date.now()).toDateString());
+    if (!bucket) continue;
+    bucket.total += 1;
+    if (c.status === 'escalated' || c.outcome === 'escalated') bucket.escalated += 1;
+  }
+  const max = Math.max(1, ...days.map((d) => d.total));
+  const bars = days
+    .map((d, i) => {
+      const h = Math.round((d.total / max) * 58);
+      const eh = Math.round((d.escalated / max) * 58);
+      const x = 10 + i * 35;
+      return `<rect x="${x}" y="${72 - h}" width="18" height="${h}" rx="5" fill="#ddd6fe"></rect>
+        <rect x="${x}" y="${72 - h}" width="18" height="${eh}" rx="5" fill="#fca5a5"></rect>
+        <text x="${x + 9}" y="88" text-anchor="middle" class="home-bar-label">${esc(d.label)}</text>
+        <text x="${x + 9}" y="${66 - h}" text-anchor="middle" class="home-bar-value">${d.total || ''}</text>`;
+    })
+    .join('');
+  return `<svg viewBox="0 0 260 96" class="home-activity" role="img" aria-label="Calls per day over the last 7 days">${bars}</svg>`;
+}
+
+function renderHome() {
+  const calls = state.home?.calls || [];
+  const agents = state.home?.agents || [];
+
+  const completed = calls.filter((c) => c.status === 'completed').length;
+  const escalated = calls.filter((c) => c.status === 'escalated' || c.outcome === 'escalated').length;
+  const rescheduled = calls.filter((c) => c.outcome === 'rescheduled').length;
+  const skipped = calls.filter(
+    (c) => String(c.status || '').startsWith('skipped') || c.status === 'failed'
+  ).length;
+  const patients = new Set(calls.map((c) => String(c.patientId))).size;
+  const openAttn = calls.filter((c) => (c.redFlags || []).length && c.nurseStatus !== 'resolved');
+
+  $('homeKpis').innerHTML = [
+    homeKpi('Calls', calls.length, '', 'latest 50'),
+    homeKpi('Completed', completed, 'is-ok', 'no red flags'),
+    homeKpi('Escalated', escalated, 'is-danger', 'rules triggered'),
+    homeKpi('Rescheduled', rescheduled, 'is-info', 'slot booked'),
+    homeKpi('Skipped / failed', skipped, 'is-muted', 'no consent or error'),
+    homeKpi('Patients', patients, '', `${agents.length} agent${agents.length === 1 ? '' : 's'}`),
+  ].join('');
+
+  const recent = calls.slice(0, 8);
+  $('homeRecentHint').textContent = calls.length
+    ? `${calls.length} call${calls.length === 1 ? '' : 's'} on record`
+    : '';
+  $('homeRecentRows').innerHTML = recent.length
+    ? recent
+        .map((c) => {
+          const flags = (c.redFlags || []).length;
+          return `<tr data-call-id="${esc(c.callId)}">
+            <td>
+              <div class="cell-person">
+                <span class="avatar">${esc(initialsOf(c.patientName))}</span>
+                <div>
+                  <div class="cell-name">${esc(c.patientName)}</div>
+                  <div class="cell-sub">${esc(c.phone || '')}</div>
+                </div>
+              </div>
+            </td>
+            <td><span class="tag">${esc(scenarioLabel(c.scenarioKey))}</span></td>
+            <td><span class="pill ${STATUS_PILL[c.status] || 'pill-muted'}">${esc(prettyStatus(c.status))}</span></td>
+            <td>${flags ? `<span class="pill pill-danger">${flags}</span>` : '<span class="pill pill-ok">0</span>'}</td>
+            <td class="cell-sub">${esc(dateTimeOf(c.createdAt))}</td>
+          </tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="5"><div class="empty-block"><strong>No calls yet</strong><p class="hint">Start a call in the Live Simulator or import a list on Today's List.</p></div></td></tr>`;
+
+  $('homeAttentionHint').textContent = openAttn.length ? `${openAttn.length} open` : 'nothing open';
+  $('homeAttention').innerHTML = openAttn.length
+    ? openAttn
+        .slice(0, 5)
+        .map(
+          (c) => `<button class="home-attn" data-call-id="${esc(c.callId)}" type="button">
+        <span class="pill ${c.nurseStatus === 'in_review' ? 'pill-warn' : 'pill-danger'}">${esc(
+            prettyStatus(c.nurseStatus || c.status)
+          )}</span>
+        <span class="home-attn-body">
+          <strong>${esc(c.patientName)}</strong>
+          <span class="hint">${esc((c.redFlags || [])[0]?.reason || c.outcome || '')} · ${esc(
+            dateTimeOf(c.createdAt)
+          )}</span>
+        </span>
+      </button>`
+        )
+        .join('')
+    : '<div class="placeholder"><span class="ph-dot">•</span>No escalations waiting for review.</div>';
+
+  $('homeActivity').innerHTML = homeActivitySvg(calls);
+}
+
+function wireHome() {
+  $('btnHomeRefresh')?.addEventListener('click', loadHome);
+  $('btnHomeNewCall')?.addEventListener('click', () => switchTab('simulator'));
+  $('homeRecentRows')?.addEventListener('click', (e) => {
+    const row = e.target.closest('tr[data-call-id]');
+    if (row) openCallModal(row.dataset.callId);
+  });
+  $('homeAttention')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-call-id]');
+    if (btn) openCallModal(btn.dataset.callId);
+  });
+}
+
+// ------------------------------ workflow builder ------------------------------
+const WF_STORAGE_KEY = 'nomi.workflows.v1';
+
+const WF_BLOCKS = {
+  agent: { name: 'Agent', title: 'Call agent' },
+  action: { name: 'Action', title: 'Action' },
+  conditional: { name: 'Conditional', title: 'Conditional' },
+  switch: { name: 'Switch', title: 'Switch' },
+  await: { name: 'Await', title: 'Await' },
+  outcome: { name: 'Outcome', title: 'Outcome' },
+};
+
+// One seeded workflow that mirrors how Nomi actually runs a post-surgery call.
+function wfDefaultDocs() {
+  return [
+    {
+      id: 'wf-post-surgery',
+      name: 'Post-surgery follow-up',
+      version: 1,
+      updatedAt: Date.now(),
+      nodes: [
+        { id: 'start', type: 'start', x: 40, y: 300 },
+        {
+          id: 'a1',
+          type: 'agent',
+          title: 'Post-Surgery Red-Flag Caller',
+          agentKey: 'post_surgery',
+          mode: 'call',
+          phone: '+919800000001',
+          window: '09:00 AM → 06:00 PM',
+          duration: 240,
+          retries: 0,
+          vars: '2/2',
+          x: 190,
+          y: 170,
+        },
+        {
+          id: 'c1',
+          type: 'conditional',
+          title: 'Red flags?',
+          expr: 'evaluate_red_flags → count > 0',
+          x: 600,
+          y: 300,
+        },
+        { id: 'o1', type: 'outcome', title: 'Escalate to nurse', value: 'escalated', x: 930, y: 150 },
+        { id: 'o2', type: 'outcome', title: 'Clean — send summary', value: 'ok', x: 930, y: 420 },
+      ],
+      edges: [
+        { from: 'start', to: 'a1' },
+        { from: 'a1', to: 'c1' },
+        { from: 'c1', to: 'o1', label: 'match' },
+        { from: 'c1', to: 'o2', label: 'no match' },
+      ],
+    },
+  ];
+}
+
+function wfLoad() {
+  try {
+    const raw = localStorage.getItem(WF_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    state.wf.docs = Array.isArray(parsed) && parsed.length ? parsed : wfDefaultDocs();
+  } catch {
+    state.wf.docs = wfDefaultDocs();
+  }
+}
+
+function wfSave() {
+  try {
+    localStorage.setItem(WF_STORAGE_KEY, JSON.stringify(state.wf.docs));
+  } catch {
+    /* storage unavailable — the canvas still works for this session */
+  }
+}
+
+const wfCurrent = () => state.wf.docs.find((d) => d.id === state.wf.currentId) || null;
+
+function wfAgo(ts) {
+  const s = Math.max(0, Math.round((Date.now() - Number(ts || 0)) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} hour${Math.round(s / 3600) === 1 ? '' : 's'} ago`;
+  return `${Math.round(s / 86400)} day${Math.round(s / 86400) === 1 ? '' : 's'} ago`;
+}
+
+function wfOpenList() {
+  state.wf.currentId = null;
+  if (window.location.hash.startsWith('#workflow/')) window.history.replaceState(null, '', '#workflow');
+  $('wfEditorView')?.classList.add('hidden');
+  $('wfListView')?.classList.remove('hidden');
+  wfRenderList();
+}
+
+function wfRenderList() {
+  const q = ($('wfSearch')?.value || '').trim().toLowerCase();
+  const docs = state.wf.docs.filter((d) => !q || String(d.name).toLowerCase().includes(q));
+  if ($('wfCountHint')) {
+    $('wfCountHint').textContent = `${state.wf.docs.length} workflow${state.wf.docs.length === 1 ? '' : 's'}`;
+  }
+  $('wfCards').innerHTML = docs.length
+    ? docs
+        .map(
+          (d) => `<button class="wf-card" data-wf-id="${esc(d.id)}" type="button">
+        <strong>${esc(d.name)}</strong>
+        <span class="hint">Edited ${esc(wfAgo(d.updatedAt))}</span>
+        <span class="pill pill-ok">Active v${Number(d.version || 1)}</span>
+      </button>`
+        )
+        .join('')
+    : `<div class="empty-block"><strong>No workflows yet</strong><p class="hint">Create one to chain agents, branch on call outcomes and wait before following up.</p></div>`;
+}
+
+function wfCreate() {
+  const name = window.prompt('Workflow name', 'New workflow');
+  if (!name) return;
+  const doc = {
+    id: `wf-${Date.now().toString(36)}`,
+    name: String(name).trim().slice(0, 60) || 'New workflow',
+    version: 1,
+    updatedAt: Date.now(),
+    nodes: [{ id: 'start', type: 'start', x: 60, y: 280 }],
+    edges: [],
+  };
+  state.wf.docs.unshift(doc);
+  wfSave();
+  wfOpenEditor(doc.id);
+}
+
+const WF_ICONS = {
+  agent:
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.6 10.4c1.6 2.2 5.2 2.2 6.8 0"/></svg>',
+  action:
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5.5 13.5H11l-1 7.5L18 10.5h-5.5L13 3Z"/></svg>',
+  conditional:
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v6"/><path d="M12 10 6 20"/><path d="m12 10 6 10"/></svg>',
+  switch:
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h5l4 8h7"/><path d="m17 12 3 4-3 4"/></svg>',
+  await:
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  outcome:
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4"/><path d="M6 5h10l-1.6 3.4L16 12H6"/></svg>',
+};
+
+function wfNodeHtml(n) {
+  const pos = `left:${Math.round(n.x)}px;top:${Math.round(n.y)}px`;
+  if (n.type === 'start') {
+    return `<div class="wf-node wf-node-start" data-node-id="${esc(n.id)}" style="${pos}">
+      <span class="wf-start-pill">▶ Start</span>
+    </div>`;
+  }
+
+  if (n.type === 'agent') {
+    const options = (state.scenarios || [])
+      .map(
+        (s) =>
+          `<option value="${esc(s.key)}"${s.key === n.agentKey ? ' selected' : ''}>${esc(s.title)}</option>`
+      )
+      .join('');
+    return `<div class="wf-node wf-node-agent" data-node-id="${esc(n.id)}" style="${pos}">
+      <div class="wf-node-head"><span class="wf-node-ico">${WF_ICONS.agent}</span><span class="wf-node-title">${esc(
+        n.title || 'Agent'
+      )}</span></div>
+      <div class="wf-seg">
+        <span class="wf-seg-btn ${n.mode === 'chat' ? '' : 'is-active'}">Call</span>
+        <span class="wf-seg-btn ${n.mode === 'chat' ? 'is-active' : ''}">Chat</span>
+      </div>
+      <select class="wf-field" data-wf-field="agentKey">${options}</select>
+      <div class="wf-row"><span class="wf-code">&lt;/&gt;</span><span>Variables</span><span class="wf-right">${esc(
+        n.vars || '0/2'
+      )}</span></div>
+      <div class="wf-row"><span class="wf-muted">From</span><span class="wf-chip">1 number</span></div>
+      <div class="wf-row wf-phone"><span class="wf-dot"></span><span>${esc(
+        n.phone || '+919800000001'
+      )}</span><span class="wf-muted">Nomi</span></div>
+      <div class="wf-row"><span class="wf-muted">Call window</span><span class="wf-chip">${esc(
+        n.window || '09:00 AM → 06:00 PM'
+      )}</span></div>
+      <div class="wf-row">
+        <span class="wf-muted">Duration</span><span class="wf-chip">${esc(n.duration ?? 240)}</span>
+        <span class="wf-muted">sec</span><span class="wf-muted">Retries</span><span class="wf-chip">${esc(n.retries ?? 0)}</span>
+      </div>
+    </div>`;
+  }
+
+  const icon = WF_ICONS[n.type] || WF_ICONS.action;
+  const sub =
+    n.type === 'conditional'
+      ? `<div class="wf-node-sub"><span class="wf-code">if</span> ${esc(n.expr || 'match')}</div>`
+      : n.type === 'outcome'
+        ? `<div class="wf-node-sub"><span class="wf-muted">Outcome</span><span class="wf-chip">${esc(n.value || 'ok')}</span></div>`
+        : n.type === 'await'
+          ? `<div class="wf-node-sub"><span class="wf-muted">Pause</span><span class="wf-chip">${esc(n.wait || '24h')}</span></div>`
+          : n.type === 'switch'
+            ? `<div class="wf-node-sub"><span class="wf-muted">Route on</span><span class="wf-chip">${esc(n.on || 'outcome')}</span></div>`
+            : `<div class="wf-node-sub"><span class="wf-muted">Target</span><span class="wf-chip">${esc(n.target || 'webhook')}</span></div>`;
+  return `<div class="wf-node wf-node-${esc(n.type)}" data-node-id="${esc(n.id)}" style="${pos}">
+    <div class="wf-node-head"><span class="wf-node-ico">${icon}</span><span class="wf-node-title">${esc(
+      n.title || WF_BLOCKS[n.type]?.name || 'Block'
+    )}</span></div>
+    ${sub}
+  </div>`;
+}
+
+function wfOpenEditor(id) {
+  state.wf.currentId = id;
+  state.wf.zoom = 1;
+  state.wf.tx = 0;
+  state.wf.ty = 0;
+  if (window.location.hash !== `#workflow/${id}`) {
+    window.history.replaceState(null, '', `#workflow/${id}`);
+  }
+  $('wfListView')?.classList.add('hidden');
+  $('wfEditorView')?.classList.remove('hidden');
+  const doc = wfCurrent();
+  if ($('wfName')) $('wfName').value = doc?.name || '';
+  if ($('wfSavedHint')) $('wfSavedHint').textContent = `Saved ${wfAgo(doc?.updatedAt)}`;
+  wfRenderNodes();
+  wfApplyZoom();
+  requestAnimationFrame(wfFit);
+}
+
+function wfRenderNodes() {
+  const doc = wfCurrent();
+  const host = $('wfNodes');
+  if (!doc || !host) return;
+  host.innerHTML = doc.nodes.map(wfNodeHtml).join('');
+  wfDrawEdges();
+}
+
+// Curved connectors between node edges (measured from the rendered cards).
+function wfDrawEdges() {
+  const doc = wfCurrent();
+  const svg = $('wfEdges');
+  const host = $('wfNodes');
+  if (!doc || !svg || !host) return;
+
+  const box = (id) => {
+    const n = doc.nodes.find((x) => x.id === id);
+    const el = n && host.querySelector(`[data-node-id="${n.id}"]`);
+    if (!n || !el) return null;
+    return { x: n.x, y: n.y, w: el.offsetWidth, h: el.offsetHeight };
+  };
+
+  svg.innerHTML = (doc.edges || [])
+    .map((e) => {
+      const a = box(e.from);
+      const b = box(e.to);
+      if (!a || !b) return '';
+      const x1 = a.x + a.w;
+      const y1 = a.y + a.h / 2;
+      const x2 = b.x;
+      const y2 = b.y + b.h / 2;
+      const dx = Math.max(50, Math.abs(x2 - x1) / 2);
+      const label = e.label
+        ? `<text class="wf-edge-label" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 10}">${esc(e.label)}</text>`
+        : '';
+      return `<path class="wf-edge" d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"></path>${label}`;
+    })
+    .join('');
+}
+
+function wfApplyZoom() {
+  const { zoom: z, tx, ty } = state.wf;
+  const tf = `translate(${Math.round(tx || 0)}px, ${Math.round(ty || 0)}px) scale(${z})`;
+  if ($('wfNodes')) $('wfNodes').style.transform = tf;
+  if ($('wfEdges')) $('wfEdges').style.transform = tf;
+  if ($('wfZoomVal')) $('wfZoomVal').textContent = `${Math.round(z * 100)}%`;
+}
+
+// Scale + centre the graph so the whole workflow fits the canvas.
+function wfFit() {
+  const doc = wfCurrent();
+  const canvas = $('wfCanvas');
+  const host = $('wfNodes');
+  if (!doc || !canvas || !host) return;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = 1;
+  let maxY = 1;
+  for (const n of doc.nodes) {
+    const el = host.querySelector(`[data-node-id="${n.id}"]`);
+    const w = el?.offsetWidth || 240;
+    const h = el?.offsetHeight || 120;
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + w);
+    maxY = Math.max(maxY, n.y + h);
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0;
+    minY = 0;
+  }
+
+  const pad = 16;
+  const availW = Math.max(200, canvas.clientWidth - pad * 2);
+  const availH = Math.max(200, canvas.clientHeight - pad * 2);
+  const contentW = Math.max(1, maxX - minX);
+  const contentH = Math.max(1, maxY - minY);
+  const z = Math.min(1, availW / contentW, availH / contentH);
+  const zoom = Math.max(0.55, Math.floor(z * 100) / 100);
+
+  state.wf.zoom = zoom;
+  state.wf.tx = pad + Math.max(0, (availW - contentW * zoom) / 2) - minX * zoom;
+  state.wf.ty = pad + Math.max(0, (availH - contentH * zoom) / 2) - minY * zoom;
+  wfApplyZoom();
+}
+
+function wfAddNode(type) {
+  const doc = wfCurrent();
+  if (!doc) return;
+  const last = doc.nodes[doc.nodes.length - 1];
+  const node = {
+    id: `n${Date.now().toString(36)}${Math.floor(Math.random() * 90 + 10)}`,
+    type,
+    title: WF_BLOCKS[type]?.title || 'Block',
+    x: Math.min(1500, (last?.x || 120) + 320),
+    y: Math.max(40, (last?.y || 260) + (doc.nodes.length % 2 ? 140 : -140)),
+  };
+  if (type === 'agent') {
+    Object.assign(node, {
+      agentKey: state.scenarioKey || 'post_surgery',
+      mode: 'call',
+      phone: '+919800000001',
+      window: '09:00 AM → 06:00 PM',
+      duration: 240,
+      retries: 0,
+      vars: '0/2',
+    });
+  }
+  if (type === 'conditional') node.expr = 'evaluate_red_flags → count > 0';
+  if (type === 'outcome') node.value = 'escalated';
+  if (type === 'await') node.wait = '24h';
+  if (type === 'switch') node.on = 'outcome';
+  if (type === 'action') node.target = 'webhook';
+
+  doc.nodes.push(node);
+  if (last) doc.edges.push({ from: last.id, to: node.id });
+  doc.updatedAt = Date.now();
+  wfSave();
+  wfRenderNodes();
+  wfFit();
+  if ($('wfSavedHint')) $('wfSavedHint').textContent = 'Saved just now';
+}
+
+function wireWorkflow() {
+  $('btnWfCreate')?.addEventListener('click', wfCreate);
+  $('wfSearch')?.addEventListener('input', wfRenderList);
+  $('wfCards')?.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-wf-id]');
+    if (card) wfOpenEditor(card.dataset.wfId);
+  });
+
+  $('wfBack')?.addEventListener('click', wfOpenList);
+  const markSaved = () => {
+    const doc = wfCurrent();
+    if (doc) {
+      doc.updatedAt = Date.now();
+      wfSave();
+    }
+    if ($('wfSavedHint')) $('wfSavedHint').textContent = 'Saved just now';
+  };
+
+  $('wfName')?.addEventListener('change', () => {
+    const doc = wfCurrent();
+    if (!doc) return;
+    doc.name = ($('wfName').value || '').trim().slice(0, 60) || doc.name;
+    $('wfName').value = doc.name;
+    markSaved();
+  });
+
+  // Palette + toolbar block insertion
+  $('wfPalette')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-wf-block]');
+    if (btn) wfAddNode(btn.dataset.wfBlock);
+  });
+  $('wfAddBlock')?.addEventListener('click', () => wfAddNode('agent'));
+
+  // Zoom
+  $('wfZoomIn')?.addEventListener('click', () => {
+    state.wf.zoom = Math.min(1.6, +(state.wf.zoom + 0.1).toFixed(2));
+    wfApplyZoom();
+  });
+  $('wfZoomOut')?.addEventListener('click', () => {
+    state.wf.zoom = Math.max(0.5, +(state.wf.zoom - 0.1).toFixed(2));
+    wfApplyZoom();
+  });
+  $('wfZoomFit')?.addEventListener('click', wfFit);
+
+  // Drag nodes around the canvas
+  const host = $('wfNodes');
+  host?.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('input, select, textarea, button')) return;
+    const el = e.target.closest('.wf-node');
+    const doc = wfCurrent();
+    const node = el && doc?.nodes.find((n) => n.id === el.dataset.nodeId);
+    if (!el || !node) return;
+    const z = state.wf.zoom || 1;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const ox = node.x;
+    const oy = node.y;
+    el.classList.add('is-dragging');
+    const onMove = (ev) => {
+      node.x = Math.max(0, Math.round(ox + (ev.clientX - startX) / z));
+      node.y = Math.max(0, Math.round(oy + (ev.clientY - startY) / z));
+      el.style.left = `${node.x}px`;
+      el.style.top = `${node.y}px`;
+      wfDrawEdges();
+    };
+    const onUp = () => {
+      el.classList.remove('is-dragging');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      markSaved();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+
+  // Changing the agent inside a node persists
+  host?.addEventListener('change', (e) => {
+    const sel = e.target.closest('[data-wf-field="agentKey"]');
+    if (!sel) return;
+    const el = sel.closest('.wf-node');
+    const doc = wfCurrent();
+    const node = doc?.nodes.find((n) => n.id === el?.dataset.nodeId);
+    if (!node) return;
+    node.agentKey = sel.value;
+    markSaved();
+  });
+}
+
 // ------------------------------ init ------------------------------
 async function init() {
   wireShell();
@@ -3634,6 +4222,9 @@ async function init() {
   wireIngestion();
   wireSettings();
   wirePromptBar();
+  wireHome();
+  wireWorkflow();
+  wfLoad();
   initVoice();
   wireVoice();
   wireTestSay();
@@ -3653,11 +4244,19 @@ async function init() {
   await loadScenarios();
   await loadVoiceStatus();
   await loadHistory();
+  await loadHome();
 
   setHistoryFilterPills();
   renderHero();
   // Returning-patient cue for the default demo patient on the landing.
   lookupPreCallMemory($('simPhone')?.value.trim());
+
+  // Deep link: /#workflow, /#history … opens that tab directly.
+  const [hashTab, hashParam] = window.location.hash.replace('#', '').split('/');
+  if (hashTab && PAGE_META[hashTab]) {
+    if (hashTab !== state.tab) switchTab(hashTab);
+    if (hashTab === 'workflow' && hashParam) wfOpenEditor(decodeURIComponent(hashParam));
+  }
 }
 
 init();
